@@ -1,0 +1,64 @@
+import { Theme } from "theme.slint";
+
+// One tile of the wipe: a diamond (square rotated 45°) that grows from its centre.
+component Diamond inherits Path {
+    viewbox-width: 2;
+    viewbox-height: 2;
+    MoveTo { x: 1; y: 0; }
+    LineTo { x: 2; y: 1; }
+    LineTo { x: 1; y: 2; }
+    LineTo { x: 0; y: 1; }
+    Close { }
+}
+
+// Full-screen wallpaper transition, placed just above the desktop (below app windows).
+// `covered` true: a diamond wave sweeps out from the centre until the screen is covered.
+// `covered` false: the diamonds shrink away, centre first, revealing the new wallpaper.
+export component TransitionWindow inherits Window {
+    title: "Dynamio Transition";
+    no-frame: true;
+    background: transparent;
+
+    in property <bool> covered: false;
+    // Point the wave starts from, as a fraction of the screen.
+    in property <float> origin-x: 0.5;
+    in property <float> origin-y: 0.5;
+
+    out property <duration> grow-time: 380ms;
+    out property <duration> spread-time: 520ms; // extra delay for the farthest tile
+
+    property <length> tile: 92px;
+    property <int> cols: ceil(root.width / root.tile) + 1;
+    property <int> rows: ceil(root.height / root.tile) + 1;
+    property <length> ox: root.width * root.origin-x;
+    property <length> oy: root.height * root.origin-y;
+    // Farthest corner, in the same "diamond" (Manhattan) distance the wave uses.
+    property <length> reach: max(root.ox, root.width - root.ox) + max(root.oy, root.height - root.oy);
+
+    // Two interleaved square lattices: centres at grid points and at cell centres.
+    // Diamonds of half-diagonal tile/2 on those centres tile the plane exactly.
+    for k in root.cols * root.rows * 2: Diamond {
+        property <int> kind: mod(k, 2);
+        property <int> cell: floor(k / 2);
+        property <length> cx: mod(self.cell, root.cols) * root.tile + self.kind * root.tile / 2;
+        property <length> cy: floor(self.cell / root.cols) * root.tile + self.kind * root.tile / 2;
+        property <float> frac: (abs(self.cx - root.ox) + abs(self.cy - root.oy)) / max(1px, root.reach);
+        property <length> size: root.covered ? root.tile * 1.04 : 0px;
+
+        x: self.cx - self.size / 2;
+        y: self.cy - self.size / 2;
+        width: self.size;
+        height: self.size;
+        // A collapsed path still leaves an anti-aliased speck: don't draw it at all.
+        visible: self.size > 0.5px;
+        fill: self.kind == 0
+            ? Theme.primary-container.darker(self.frac * 0.45)
+            : Theme.surface-container-high.darker(self.frac * 0.3);
+
+        animate size {
+            duration: root.grow-time;
+            delay: self.frac * root.spread-time;
+            easing: root.covered ? cubic-bezier(0.34, 1.3, 0.64, 1) : cubic-bezier(0.55, 0, 0.75, 0.2);
+        }
+    }
+}

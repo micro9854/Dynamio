@@ -2,7 +2,7 @@
 //! (via `invoke_from_event_loop`) and UI callbacks (via `defer`) can reach it.
 
 use crate::launcher::{self, Action, Builtin, Entry};
-use crate::{AppEntry, BarWindow, DockEntry, DockWindow, DrawerWindow, Theme, WallCard, WallpaperWindow};
+use crate::{AppEntry, BarWindow, TrayEntry, DockEntry, DockWindow, DrawerWindow, MenuItem, MenuWindow, Theme, TransitionWindow, WallCard, WallpaperWindow};
 use dynamio_core::WallThumb;
 use dynamio_services::wallpapers::CardSize;
 use dynamio_core::config::{Appearance, Backdrop, BarStyle, Config, TaskbarMode};
@@ -67,6 +67,20 @@ pub struct App {
     dock: DockWindow,
     dock_model: Rc<VecModel<DockEntry>>,
     dock_keys: Vec<String>,
+    dock_items: Vec<DockItem>,
+    tray_keys: Vec<String>,
+    tray_images: HashMap<String, (usize, Image)>,
+    tray_model: Rc<VecModel<TrayEntry>>,
+    menu: MenuWindow,
+    transition: TransitionWindow,
+    /// Wallpaper waiting for the diamonds to cover the screen.
+    transition_pending: Option<PathBuf>,
+    transition_styled: bool,
+    transition_timer: Timer,
+    menu_actions: Vec<MenuAction>,
+    menu_open: bool,
+    menu_styled: bool,
+    menu_timer: Timer,
     dock_icons: HashMap<String, (usize, Image)>,
     dock_styled: bool,
     fullscreen: bool,
@@ -97,6 +111,12 @@ pub struct App {
     media: Option<MediaState>,
     art_id: usize,
     entries: Vec<Entry>,
+    /// Everything Start can launch (refreshed in the background).
+    app_index: Vec<dynamio_win::shell::StartMenuEntry>,
+    app_index_at: Option<Instant>,
+    app_index_busy: bool,
+    /// The launcher's current query, for the "Run" row.
+    run_query: String,
     visible: Vec<usize>,
     model: Rc<VecModel<AppEntry>>,
     spectrum: Rc<VecModel<f32>>,
@@ -120,6 +140,8 @@ impl App {
         drawer: DrawerWindow,
         dock: DockWindow,
         walls: WallpaperWindow,
+        menu: MenuWindow,
+        transition: TransitionWindow,
     ) -> anyhow::Result<()> {
         let sink: Sink = Arc::new(|ev: ServiceEvent| {
             let _ = slint::invoke_from_event_loop(move || with_app(|app| app.handle(ev)));
@@ -137,6 +159,8 @@ impl App {
         bar.set_meter(ModelRc::from(meter.clone()));
         let dock_model = Rc::new(VecModel::<DockEntry>::default());
         dock.set_items(ModelRc::from(dock_model.clone()));
+        let tray_model = Rc::new(VecModel::<TrayEntry>::default());
+        bar.set_tray(ModelRc::from(tray_model.clone()));
         let wall_model = Rc::new(VecModel::<WallCard>::default());
         walls.set_cards(ModelRc::from(wall_model.clone()));
 
@@ -144,6 +168,19 @@ impl App {
             dock,
             dock_model,
             dock_keys: Vec::new(),
+            dock_items: Vec::new(),
+            tray_keys: Vec::new(),
+            tray_images: HashMap::new(),
+            tray_model,
+            menu,
+            transition,
+            transition_pending: None,
+            transition_styled: false,
+            transition_timer: Timer::default(),
+            menu_actions: Vec::new(),
+            menu_open: false,
+            menu_styled: false,
+            menu_timer: Timer::default(),
             dock_icons: HashMap::new(),
             dock_styled: false,
             fullscreen: false,
@@ -166,7 +203,11 @@ impl App {
             bar_win_hidden: false,
             dock_win_hidden: false,
             edge_timer: Timer::default(),
-            entries: launcher::build_entries(&cfg),
+            entries: launcher::build_entries(&cfg, &[]),
+            app_index: Vec::new(),
+            app_index_at: None,
+            app_index_busy: false,
+            run_query: String::new(),
             theme: ThemeTokens::fallback(true),
             cfg,
             cfg_path,
@@ -198,6 +239,9 @@ impl App {
             app.apply_theme();
             app.apply_bar_config();
             app.apply_dock_config();
+            app.refresh_app_index();
+            dynamio_win::autostart::refresh_path();
+            app.init_transition();
             app.apply_settings_ui();
             app.refresh_modes();
             app.update_edge_watch();
@@ -242,6 +286,24 @@ impl App {
         let k = &self.dock;
         k.on_clicked(|i| defer(move |a| a.dock_action(i as usize, false)));
         k.on_launch_new(|i| defer(move |a| a.dock_action(i as usize, true)));
+        k.on_context(|i| defer(move |a| a.open_dock_menu(i as usize)));
+        k.on_reorder(|from, to| defer(move |a| a.dock_reorder(from.max(0) as usize, to.max(0) as usize)));
+        self.bar.on_tray_click(|i, kind| {
+            defer(move |a| {
+                use dynamio_win::tray::Button;
+                let Some(key) = a.tray_keys.get(i as usize) else { return };
+                let button = match kind {
+                    1 => Button::Right,
+                    2 => Button::Middle,
+                    3 => Button::Double,
+                    _ => Button::Left,
+                };
+                let (x, y) = dynamio_win::apps::cursor_pos();
+                a.services.tray_click(key, button, x, y);
+            })
+        });
+        self.menu.on_picked(|i| defer(move |a| a.menu_pick(i as usize)));
+        self.menu.on_dismissed(|| defer(|a| a.close_menu()));
         k.on_open_launcher(|| defer(|a| a.toggle_drawer_at(TAB_LAUNCHER)));
 
         let d = &self.drawer;
@@ -326,6 +388,9 @@ impl App {
             }
             ServiceEvent::Wallpaper(p) => {
                 log::info!("wallpaper: {:?}", p);
+                if self.transition.get_covered() && self.transition_pending.is_none() {
+                    self.transition_reveal();
+                }
                 if p.is_some() && p != self.wall_current {
                     self.wall_current = p;
                     self.wall_refresh_rows();
@@ -361,6 +426,7 @@ impl App {
                 }
             }
             ServiceEvent::Dock(items) => self.apply_dock(items),
+            ServiceEvent::Tray(icons) => self.apply_tray(icons),
             ServiceEvent::Fullscreen(fs) => self.apply_fullscreen(fs),
         }
     }
@@ -534,8 +600,94 @@ impl App {
         self.wall_current = Some(path.clone());
         self.wall_refresh_rows();
         self.walls.set_selected(i);
-        // The palette service notices the change and re-themes everything.
-        self.services.wallpaper_apply(path);
+        self.transition_to(path);
+    }
+
+    // ---- wallpaper transition ------------------------------------------------------------
+
+    /// Diamond wipe: cover the desktop, swap the wallpaper underneath, then uncover.
+    fn transition_to(&mut self, path: PathBuf) {
+        let t = &self.transition;
+        if self.transition_pending.is_some() || t.get_covered() {
+            // Already mid-transition: just swap the target.
+            self.transition_pending = Some(path);
+            return;
+        }
+        if !self.transition_styled {
+            // Window not ready (or styling failed): change the wallpaper without the wipe.
+            self.services.wallpaper_apply(path);
+            return;
+        }
+        self.place_transition();
+        win::place_above_desktop(&t.window().window_handle());
+        self.transition_pending = Some(path);
+        // Start growing once the window exists; swap when the farthest diamond has landed.
+        let cover = Duration::from_millis((t.get_grow_time() + t.get_spread_time()).max(0) as u64 + 60);
+        Timer::single_shot(Duration::from_millis(30), || with_app(|a| a.transition.set_covered(true)));
+        self.transition_timer.start(TimerMode::SingleShot, cover + Duration::from_millis(30), || {
+            with_app(|a| {
+                if let Some(p) = a.transition_pending.take() {
+                    // The palette service notices the change and re-themes everything;
+                    // its Wallpaper event (or the fallback below) starts the reveal.
+                    a.services.wallpaper_apply(p);
+                    a.transition_timer.start(TimerMode::SingleShot, Duration::from_millis(2500), || {
+                        with_app(|a| a.transition_reveal())
+                    });
+                }
+            })
+        });
+    }
+
+    /// The new wallpaper is in place: shrink the diamonds away, then hide the window.
+    fn transition_reveal(&mut self) {
+        if !self.transition.get_covered() || self.transition_pending.is_some() {
+            return;
+        }
+        self.transition_timer.stop();
+        // A moment for Windows to paint the new wallpaper before we uncover it.
+        Timer::single_shot(Duration::from_millis(120), || {
+            with_app(|a| {
+                a.transition.set_covered(false);
+                let done = Duration::from_millis((a.transition.get_grow_time() + a.transition.get_spread_time()).max(0) as u64 + 80);
+                // The window stays up, fully transparent, so the next wipe starts without
+                // a blank first frame or stealing focus.
+                a.transition_timer.start(TimerMode::SingleShot, done, || {});
+            })
+        });
+    }
+
+    fn place_transition(&self) {
+        let m = monitor::primary_monitor();
+        let w = self.transition.window();
+        w.set_size(PhysicalSize::new(m.full.w as u32, m.full.h as u32));
+        w.set_position(PhysicalPosition::new(m.full.x, m.full.y));
+    }
+
+    /// Shows the (empty, click-through) transition window once at startup.
+    fn init_transition(&mut self) {
+        self.place_transition();
+        if let Err(e) = self.transition.show() {
+            log::warn!("transition window unavailable: {e}");
+            return;
+        }
+        style_when_ready(Surface::Transition, 0);
+    }
+
+    fn style_transition(&self) -> bool {
+        let handle = self.transition.window().window_handle();
+        if win::hwnd_of(&handle).is_err() {
+            return false;
+        }
+        let style = win::OverlayStyle {
+            topmost: false,
+            round_corners: false,
+            ..self.overlay_style(Backdrop::None, true, true)
+        };
+        if let Err(e) = win::apply_overlay_style(&handle, &style) {
+            log::warn!("transition styling failed: {e:#}");
+        }
+        win::place_above_desktop(&handle);
+        true
     }
 
     fn style_walls(&self) -> bool {
@@ -550,11 +702,49 @@ impl App {
         true
     }
 
+    // ---- tray ------------------------------------------------------------------------
+
+    /// Updates tray rows in place (keeps hover and animations) and converts an icon to a
+    /// texture only when its pixels actually changed.
+    fn apply_tray(&mut self, icons: Vec<dynamio_core::TrayIcon>) {
+        let cache = &mut self.tray_images;
+        let rows: Vec<TrayEntry> = icons
+            .iter()
+            .map(|t| {
+                let icon = t.icon.as_ref().map(|a| {
+                    let id = Arc::as_ptr(a) as usize;
+                    match cache.get(&t.key) {
+                        Some((cached, img)) if *cached == id => img.clone(),
+                        _ => {
+                            let img = to_image(a);
+                            cache.insert(t.key.clone(), (id, img.clone()));
+                            img
+                        }
+                    }
+                });
+                TrayEntry { icon: icon.unwrap_or_default(), tip: t.tip.as_str().into() }
+            })
+            .collect();
+        let keys: Vec<String> = icons.iter().map(|t| t.key.clone()).collect();
+        cache.retain(|k, _| keys.contains(k));
+        if keys == self.tray_keys && self.tray_model.row_count() == rows.len() {
+            for (i, r) in rows.into_iter().enumerate() {
+                if self.tray_model.row_data(i).as_ref() != Some(&r) {
+                    self.tray_model.set_row_data(i, r);
+                }
+            }
+        } else {
+            self.tray_model.set_vec(rows);
+        }
+        self.tray_keys = keys;
+    }
+
     // ---- dock ------------------------------------------------------------------------
 
     fn apply_dock(&mut self, items: Vec<DockItem>) {
         let count_changed = items.len() != self.dock_keys.len();
         self.dock_keys = items.iter().map(|i| i.key.clone()).collect();
+        self.dock_items = items.clone();
         let icons = &mut self.dock_icons;
         let rows: Vec<DockEntry> = items
             .iter()
@@ -594,6 +784,178 @@ impl App {
         if count_changed {
             self.place_dock();
         }
+    }
+
+    /// An icon was dragged from `from` to `to`. Pinned apps reorder within the pinned group
+    /// (saved to config); a running app dropped among the pinned ones gets pinned there;
+    /// running apps reorder among themselves.
+    fn dock_reorder(&mut self, from: usize, to: usize) {
+        let Some(it) = self.dock_items.get(from).cloned() else { return };
+        let pinned = self.dock_items.iter().filter(|i| i.pinned).count();
+        let pinnable = !it.exe.is_empty();
+        let to = to.min(self.dock_items.len().saturating_sub(1));
+        let dest = match it.pin_index {
+            Some(_) => to.min(pinned.saturating_sub(1)),
+            None if to < pinned && pinnable => to,
+            None => to.max(pinned),
+        };
+        if dest == from {
+            return;
+        }
+        // Show the new order at once; the dock service catches up a moment later.
+        let item = self.dock_items.remove(from);
+        self.dock_items.insert(dest, item);
+        let key = self.dock_keys.remove(from);
+        self.dock_keys.insert(dest, key);
+        let mut rows: Vec<DockEntry> = (0..self.dock_model.row_count()).filter_map(|i| self.dock_model.row_data(i)).collect();
+        if from < rows.len() {
+            let row = rows.remove(from);
+            rows.insert(dest.min(rows.len()), row);
+            self.dock_model.set_vec(rows);
+        }
+
+        let result = match it.pin_index {
+            Some(p) => crate::config_file::move_pinned(&self.cfg_path, p, dest),
+            None if dest < pinned => crate::config_file::pin_app_at(&self.cfg_path, &it.name, &it.exe, dest),
+            None => {
+                self.services.dock_move_running(it.key.clone(), dest - pinned);
+                return;
+            }
+        };
+        match result {
+            Ok(()) => self.services.reload_config(),
+            Err(e) => log::error!("dock reorder: {e:#}"),
+        }
+    }
+
+    /// Right-click on a dock icon: pin / unpin / new window / close.
+    fn open_dock_menu(&mut self, index: usize) {
+        let Some(it) = self.dock_items.get(index).cloned() else { return };
+        if self.drawer_open {
+            self.close_drawer();
+        }
+        let mut items = Vec::new();
+        let mut actions = Vec::new();
+        let mut add = |glyph: &str, label: &str, danger: bool, action: MenuAction| {
+            items.push(MenuItem { glyph: glyph.into(), label: label.into(), danger });
+            actions.push(action);
+        };
+        if let Some(i) = it.pin_index {
+            add("\u{E77A}", "Unpin from dock", false, MenuAction::Unpin(i));
+        } else if !it.exe.is_empty() {
+            add("\u{E718}", "Pin to dock", false, MenuAction::Pin { name: it.name.clone(), exe: it.exe.clone() });
+        }
+        if it.pin_index.is_some() || !it.exe.is_empty() {
+            add("\u{E710}", "New window", false, MenuAction::Launch(it.key.clone()));
+        }
+        if it.windows > 0 {
+            let label = if it.windows > 1 { format!("Close {} windows", it.windows) } else { "Close window".into() };
+            add("\u{E711}", &label, true, MenuAction::Close(it.key.clone()));
+        }
+        if items.is_empty() {
+            return;
+        }
+        let m = &self.menu;
+        m.set_heading(it.name.as_str().into());
+        let icon = self.dock_icons.get(&it.key).map(|(_, img)| img.clone());
+        m.set_has_icon(icon.is_some());
+        m.set_app_icon(icon.unwrap_or_default());
+        m.set_current(-1);
+        let n = items.len() as f32;
+        m.set_items(ModelRc::new(VecModel::from(items)));
+        self.menu_actions = actions;
+
+        // Size to fit, centred on the pointer, just above the dock pill.
+        let mon = monitor::primary_monitor();
+        let s = mon.scale;
+        let w = ((m.get_menu_w() + 8.0) * s).round() as i32;
+        let h = ((2.0 * m.get_pad() + m.get_head_h() + 4.0 + n * m.get_row_h() + 4.0 + 8.0) * s).round() as i32;
+        let (cx, _) = dynamio_win::apps::cursor_pos();
+        let dock = self.dock_rect();
+        let (pill_h, _, _) = self.dock_metrics();
+        let pill_top = dock.y + dock.h - (pill_h * s).round() as i32;
+        let x = (cx - w / 2).clamp(mon.full.x + 4, mon.full.x + mon.full.w - w - 4);
+        let y = pill_top - h - (6.0 * s) as i32;
+        m.window().set_size(PhysicalSize::new(w as u32, h as u32));
+        m.window().set_position(PhysicalPosition::new(x, y));
+        if let Err(e) = m.show() {
+            log::error!("show menu: {e}");
+            return;
+        }
+        self.menu_open = true;
+        style_when_ready(Surface::Menu, 0);
+        m.invoke_focus_keys();
+        Timer::single_shot(Duration::from_millis(16), || with_app(|a| a.menu.set_open(a.menu_open)));
+
+        // Close on click-away (focus moving elsewhere), with a short grace period.
+        let opened = Instant::now();
+        let mut was_fg = false;
+        self.menu_timer.start(TimerMode::Repeated, Duration::from_millis(100), move || {
+            with_app(|a| {
+                if !a.menu_open {
+                    return;
+                }
+                let handle = a.menu.window().window_handle();
+                if win::is_foreground(&handle) {
+                    was_fg = true;
+                } else if opened.elapsed() < Duration::from_millis(600) {
+                    win::focus(&handle);
+                } else if was_fg || opened.elapsed() > Duration::from_secs(2) {
+                    a.close_menu();
+                }
+            })
+        });
+    }
+
+    fn close_menu(&mut self) {
+        if !self.menu_open {
+            return;
+        }
+        self.menu_open = false;
+        self.menu_timer.stop();
+        self.menu.set_open(false);
+        let menu = self.menu.as_weak();
+        Timer::single_shot(Duration::from_millis(200), move || {
+            if let Some(m) = menu.upgrade() {
+                if !m.get_open() {
+                    let _ = m.hide();
+                }
+            }
+        });
+    }
+
+    fn menu_pick(&mut self, index: usize) {
+        let Some(action) = self.menu_actions.get(index).cloned() else { return };
+        self.close_menu();
+        let result = match action {
+            MenuAction::Pin { name, exe } => crate::config_file::pin_app(&self.cfg_path, &name, &exe),
+            MenuAction::Unpin(i) => crate::config_file::unpin_app(&self.cfg_path, i),
+            MenuAction::Launch(key) => {
+                self.services.dock_launch(key);
+                Ok(())
+            }
+            MenuAction::Close(key) => {
+                self.services.dock_close(key);
+                Ok(())
+            }
+        };
+        match result {
+            // The config watcher would notice too; reloading now makes the dock update at once.
+            Ok(()) => self.services.reload_config(),
+            Err(e) => log::error!("dock menu: {e:#}"),
+        }
+    }
+
+    fn style_menu(&self) -> bool {
+        let handle = self.menu.window().window_handle();
+        if win::hwnd_of(&handle).is_err() {
+            return false;
+        }
+        let style = win::OverlayStyle { round_corners: false, ..self.overlay_style(Backdrop::None, false, false) };
+        if let Err(e) = win::apply_overlay_style(&handle, &style) {
+            log::warn!("menu styling failed: {e:#}");
+        }
+        true
     }
 
     fn dock_action(&mut self, index: usize, new_instance: bool) {
@@ -692,6 +1054,8 @@ impl App {
         set_theme(&self.drawer.global::<Theme>(), &self.theme, &self.cfg.appearance);
         set_theme(&self.dock.global::<Theme>(), &self.theme, &self.cfg.appearance);
         set_theme(&self.walls.global::<Theme>(), &self.theme, &self.cfg.appearance);
+        set_theme(&self.menu.global::<Theme>(), &self.theme, &self.cfg.appearance);
+        set_theme(&self.transition.global::<Theme>(), &self.theme, &self.cfg.appearance);
         let t = &self.theme;
         self.swatches.set_vec(
             [t.primary, t.secondary, t.tertiary, t.primary_container, t.surface_container_high, t.on_surface]
@@ -709,7 +1073,7 @@ impl App {
         self.cfg = cfg;
         SHOW_SECONDS.with(|s| s.set(self.cfg.bar.show_seconds));
         self.drawer.set_status(SharedString::new());
-        self.entries = launcher::build_entries(&self.cfg);
+        self.entries = launcher::build_entries(&self.cfg, &self.app_index);
         self.filter(&self.drawer.get_query());
         self.apply_theme();
         self.apply_bar_config();
@@ -748,10 +1112,19 @@ impl App {
         });
         d.set_s_visualizer(c.visualizer.enabled);
         d.set_s_winkey(c.general.win_key_opens_launcher);
+        d.set_s_autostart(dynamio_win::autostart::is_enabled());
     }
 
     /// Writes one setting to config.toml (keeping comments) and reloads immediately.
     fn change_setting(&mut self, key: &str, v: i32) {
+        // Lives in the registry, not config.toml.
+        if key == "system.autostart" {
+            if let Err(e) = dynamio_win::autostart::set(v != 0) {
+                self.drawer.set_status(format!("Could not change startup: {e}").into());
+            }
+            self.drawer.set_s_autostart(dynamio_win::autostart::is_enabled());
+            return;
+        }
         let pick = |opts: &[&str]| opts.get(v as usize).copied().unwrap_or(opts[0]).to_string();
         let Some((section, name)) = key.split_once('.') else { return };
         let value: toml_edit::Value = match key {
@@ -1025,6 +1398,7 @@ impl App {
         let b = &self.cfg.bar;
         self.bar.set_show_desktops(b.show_desktops);
         self.bar.set_show_media(b.show_media);
+        self.bar.set_show_tray(b.tray);
         self.bar.set_show_meter(self.cfg.visualizer.enabled && self.cfg.visualizer.bar_meter);
         SHOW_SECONDS.with(|s| s.set(b.show_seconds));
         if !b.enabled {
@@ -1162,6 +1536,7 @@ impl App {
     }
 
     fn open_drawer(&mut self, tab: i32) {
+        self.refresh_app_index();
         self.close_timer.stop();
         self.drawer_open = true;
         self.drawer_was_foreground = false;
@@ -1215,10 +1590,38 @@ impl App {
         });
     }
 
+    /// Re-reads the Start index on a background thread (at most every 30 s).
+    fn refresh_app_index(&mut self) {
+        if self.app_index_busy || self.app_index_at.is_some_and(|t| t.elapsed() < Duration::from_secs(30)) {
+            return;
+        }
+        self.app_index_busy = true;
+        std::thread::spawn(|| {
+            let started = Instant::now();
+            let index = dynamio_win::shell::start_menu_entries();
+            log::info!("indexed {} apps in {:?}", index.len(), started.elapsed());
+            let _ = slint::invoke_from_event_loop(move || {
+                with_app(|a| {
+                    a.app_index = index;
+                    a.app_index_at = Some(Instant::now());
+                    a.app_index_busy = false;
+                    a.entries = launcher::build_entries(&a.cfg, &a.app_index);
+                    if a.drawer_open {
+                        let q = a.drawer.get_query();
+                        let keep = a.selected;
+                        a.filter(&q);
+                        a.selected = keep.min(a.model.row_count().saturating_sub(1));
+                        a.drawer.set_selected(a.selected as i32);
+                    }
+                })
+            });
+        });
+    }
+
     fn filter(&mut self, query: &str) {
         let max = self.cfg.launcher.max_results.max(1);
         self.visible = dynamio_core::launcher::rank(self.entries.iter().map(|e| e.name.as_str()), query, max);
-        let rows: Vec<AppEntry> = self
+        let mut rows: Vec<AppEntry> = self
             .visible
             .iter()
             .map(|&i| {
@@ -1226,6 +1629,16 @@ impl App {
                 AppEntry { name: e.name.as_str().into(), subtitle: e.subtitle.as_str().into(), glyph: e.glyph.as_str().into() }
             })
             .collect();
+        // Like Win+R: whatever was typed can always be run as a command, path or website.
+        self.run_query = query.trim().to_string();
+        if !self.run_query.is_empty() {
+            self.visible.push(RUN_ROW);
+            rows.push(AppEntry {
+                name: format!("Run \u{201C}{}\u{201D}", self.run_query).into(),
+                subtitle: "Command, file, folder or website".into(),
+                glyph: "\u{E756}".into(),
+            });
+        }
         self.model.set_vec(rows);
         self.selected = 0;
         self.drawer.set_selected(0);
@@ -1241,6 +1654,13 @@ impl App {
     }
 
     fn activate(&mut self, visible_index: usize) {
+        if self.visible.get(visible_index) == Some(&RUN_ROW) {
+            let (file, args) = shell::split_command(&self.run_query);
+            log::info!("run: {file} {args:?}");
+            self.close_drawer();
+            shell::launch(file, args);
+            return;
+        }
         let Some(entry) = self.visible.get(visible_index).and_then(|&i| self.entries.get(i)) else { return };
         let action = entry.action.clone();
         log::info!("launch: {}", entry.name);
@@ -1304,6 +1724,18 @@ fn reposition_soon() {
     }
 }
 
+/// `visible` index meaning "run what was typed".
+const RUN_ROW: usize = usize::MAX;
+
+/// What a dock menu row does.
+#[derive(Clone, Debug)]
+enum MenuAction {
+    Pin { name: String, exe: String },
+    Unpin(usize),
+    Launch(String),
+    Close(String),
+}
+
 /// A wallpaper's rendered card images, kept while Dynamio runs so reopening is instant.
 struct WallEntry {
     wide: Image,
@@ -1326,6 +1758,8 @@ enum Surface {
     Drawer,
     Dock,
     Walls,
+    Menu,
+    Transition,
 }
 
 /// Slint (on winit 0.30) creates native windows lazily inside the event loop, so the HWND
@@ -1349,6 +1783,16 @@ fn style_when_ready(surface: Surface, attempt: u32) {
                     return;
                 }
                 Surface::Walls => a.style_walls(),
+                Surface::Menu if a.menu_styled => {
+                    win::focus(&a.menu.window().window_handle());
+                    return;
+                }
+                Surface::Menu => a.style_menu(),
+                Surface::Transition if a.transition_styled => {
+                    win::place_above_desktop(&a.transition.window().window_handle());
+                    return;
+                }
+                Surface::Transition => a.style_transition(),
             };
             if !done {
                 if attempt < 120 {
@@ -1365,6 +1809,11 @@ fn style_when_ready(surface: Surface, attempt: u32) {
                     let _ = a.bar.hide();
                     let _ = a.bar.show();
                     a.reserve_bar();
+                }
+                Surface::Transition => a.transition_styled = true,
+                Surface::Menu => {
+                    a.menu_styled = true;
+                    win::focus(&a.menu.window().window_handle());
                 }
                 Surface::Walls => {
                     a.wall_styled = true;

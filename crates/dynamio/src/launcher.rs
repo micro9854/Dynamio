@@ -29,7 +29,8 @@ pub struct Entry {
 
 const G_APP: &str = "\u{E71D}";
 
-pub fn build_entries(cfg: &Config) -> Vec<Entry> {
+/// `apps` is the Start index (built in the background, may be empty at first).
+pub fn build_entries(cfg: &Config, apps: &[dynamio_win::shell::StartMenuEntry]) -> Vec<Entry> {
     let builtin = |name: &str, sub: &str, glyph: &str, b: Builtin| Entry {
         name: name.into(),
         subtitle: sub.into(),
@@ -64,15 +65,15 @@ pub fn build_entries(cfg: &Config) -> Vec<Entry> {
 
     if cfg.launcher.index_start_menu {
         let configured: Vec<String> = out.iter().map(|e| e.name.to_lowercase()).collect();
-        for s in dynamio_win::shell::start_menu_entries() {
+        for s in apps {
             if configured.contains(&s.name.to_lowercase()) {
                 continue;
             }
             out.push(Entry {
-                subtitle: "Start Menu".into(),
+                subtitle: "App".into(),
                 glyph: G_APP.into(),
-                action: Action::Shell { target: s.path.to_string_lossy().into_owned(), args: None },
-                name: s.name,
+                action: Action::Shell { target: s.target.clone(), args: None },
+                name: s.name.clone(),
             });
         }
     }

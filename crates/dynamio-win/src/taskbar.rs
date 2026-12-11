@@ -10,14 +10,15 @@ use std::sync::Mutex;
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA};
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, FindWindowW, IsWindowVisible, ShowWindow, SW_HIDE, SW_SHOWNA};
+use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, IsWindowVisible, ShowWindow, SW_HIDE, SW_SHOWNA};
 
 static MARKER: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 fn taskbars() -> Vec<HWND> {
     let mut out = Vec::new();
     unsafe {
-        if let Ok(h) = FindWindowW(w!("Shell_TrayWnd"), None) {
+        // Not FindWindow: Dynamio's tray host has the same class and sits in front of it.
+        if let Some(h) = crate::tray::real_tray() {
             out.push(h);
         }
         let mut after: Option<HWND> = None;

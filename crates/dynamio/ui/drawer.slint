@@ -557,6 +557,7 @@ component SettingsPage inherits Rectangle {
     in property <int> theme-mode;
     in property <bool> visualizer;
     in property <bool> winkey;
+    in property <bool> autostart;
     in property <[string]> modes;
     in-out property <int> mode-index;
     in property <string> mode-current;
@@ -646,12 +647,17 @@ component SettingsPage inherits Rectangle {
                 VerticalLayout {
                     spacing: 8px;
                     alignment: start;
-                    Caption { text: "KEYBOARD"; }
+                    Caption { text: "KEYBOARD & STARTUP"; }
                     ToggleRow {
                         label: "Win key opens launcher";
                         hint: "Tap Win alone. Win + key shortcuts still work";
                         on: root.winkey;
                         toggled(v) => { root.setting("general.win_key_opens_launcher", v ? 1 : 0); }
+                    }
+                    ToggleRow {
+                        label: "Start with Windows";
+                        on: root.autostart;
+                        toggled(v) => { root.setting("system.autostart", v ? 1 : 0); }
                     }
                 }
             }
@@ -830,6 +836,7 @@ export component DrawerWindow inherits Window {
     in property <int> s-theme;
     in property <bool> s-visualizer;
     in property <bool> s-winkey;
+    in property <bool> s-autostart;
     in property <[string]> display-modes;
     in-out property <int> display-index;
     in property <string> display-current;
@@ -974,6 +981,7 @@ export component DrawerWindow inherits Window {
                         theme-mode: root.s-theme;
                         visualizer: root.s-visualizer;
                         winkey: root.s-winkey;
+                        autostart: root.s-autostart;
                         modes: root.display-modes;
                         mode-index <=> root.display-index;
                         mode-current: root.display-current;

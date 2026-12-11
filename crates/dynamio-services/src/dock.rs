@@ -14,6 +14,10 @@ pub enum Cmd {
     Click(String),
     /// Always launch a new instance.
     Launch(String),
+    /// Ask every window of the item to close.
+    Close(String),
+    /// Put a running (unpinned) app at this position among the running apps.
+    MoveRunning(String, usize),
     Reconfigure(Settings),
     Shutdown,
 }
@@ -30,7 +34,7 @@ struct Group {
     name: String,
     exe: String,
     command: Option<(String, Option<String>)>,
-    pinned: bool,
+    pin_index: Option<usize>,
     windows: Vec<isize>,
 }
 
@@ -71,6 +75,23 @@ pub fn spawn(settings: Settings, sink: Sink) -> Sender<Cmd> {
                             launch(g);
                         }
                     }
+                    Ok(Cmd::MoveRunning(key, to)) => {
+                        if let Some(pos) = order.iter().position(|k| *k == key) {
+                            let k = order.remove(pos);
+                            // `order` can hold keys of apps that are now pinned: count only running ones.
+                            let running: Vec<usize> = (0..order.len())
+                                .filter(|&i| groups.iter().any(|g| g.key == order[i] && g.pin_index.is_none()))
+                                .collect();
+                            let at = running.get(to).copied().unwrap_or(order.len());
+                            order.insert(at, k);
+                            last_items = None; // re-send even if nothing else changed
+                        }
+                    }
+                    Ok(Cmd::Close(key)) => {
+                        if let Some(g) = groups.iter().find(|g| g.key == key) {
+                            g.windows.iter().for_each(|&h| apps::close(h));
+                        }
+                    }
                     Ok(Cmd::Reconfigure(s)) => {
                         if s.icon_px != settings.icon_px {
                             icon_cache.clear();
@@ -108,7 +129,10 @@ pub fn spawn(settings: Settings, sink: Sink) -> Sender<Cmd> {
                             key: g.key.clone(),
                             name: g.name.clone(),
                             icon,
-                            pinned: g.pinned,
+                            pinned: g.pin_index.is_some(),
+                            pin_index: g.pin_index,
+                            // Frame-hosted (UWP) windows share one host exe: not pinnable.
+                            exe: if g.key.starts_with("hwnd:") { String::new() } else { g.exe.clone() },
                             windows: g.windows.len(),
                             focused: g.windows.contains(&fg),
                         }
@@ -127,14 +151,15 @@ pub fn spawn(settings: Settings, sink: Sink) -> Sender<Cmd> {
 fn build_groups(pinned: &[AppSpec], windows: &[apps::AppWindow], order: &mut Vec<String>) -> Vec<Group> {
     let mut groups: Vec<Group> = pinned
         .iter()
-        .map(|p| {
+        .enumerate()
+        .map(|(i, p)| {
             let exe = resolve(&p.command);
             Group {
                 key: norm(if exe.is_empty() { &p.command } else { &exe }),
                 name: p.name.clone(),
                 exe,
                 command: Some((p.command.clone(), p.args.clone())),
-                pinned: true,
+                pin_index: Some(i),
                 windows: Vec::new(),
             }
         })
@@ -149,12 +174,12 @@ fn build_groups(pinned: &[AppSpec], windows: &[apps::AppWindow], order: &mut Vec
             continue;
         }
         let name = if frame_hosted || w.exe.is_empty() { w.title.clone() } else { friendly(&w.exe) };
-        groups.push(Group { key, name, exe: w.exe.clone(), command: None, pinned: false, windows: vec![w.hwnd] });
+        groups.push(Group { key, name, exe: w.exe.clone(), command: None, pin_index: None, windows: vec![w.hwnd] });
     }
 
     // Keep running apps in first-seen order so icons don't jump around.
     for g in &groups {
-        if !g.pinned && !order.contains(&g.key) {
+        if g.pin_index.is_none() && !order.contains(&g.key) {
             order.push(g.key.clone());
         }
     }

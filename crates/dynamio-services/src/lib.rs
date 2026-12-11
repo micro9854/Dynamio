@@ -62,6 +62,7 @@ impl Services {
             sink,
         };
         s.rebind_hotkeys(&hotkey_specs(cfg));
+        s.start_tray(cfg);
         s
     }
 
@@ -79,6 +80,7 @@ impl Services {
             self.rebind_hotkeys(&specs);
         }
         self.wallpaper_cfg = cfg.wallpapers.clone();
+        self.start_tray(cfg);
         let ds = dock_settings(cfg);
         if ds != self.dock_settings {
             self.dock_settings = ds.clone();
@@ -96,6 +98,27 @@ impl Services {
 
     pub fn dock_click(&self, key: String) {
         let _ = self.dock.send(dock::Cmd::Click(key));
+    }
+
+    /// Starts the tray host the first time the bar wants tray icons (it then stays up;
+    /// turning the option off just hides the icons).
+    fn start_tray(&self, cfg: &Config) {
+        if cfg.bar.enabled && cfg.bar.tray {
+            let sink = self.sink.clone();
+            dynamio_win::tray::start(move |icons| sink(ServiceEvent::Tray(icons)));
+        }
+    }
+
+    pub fn tray_click(&self, key: &str, button: dynamio_win::tray::Button, x: i32, y: i32) {
+        dynamio_win::tray::click(key, button, x, y);
+    }
+
+    pub fn dock_move_running(&self, key: String, to: usize) {
+        let _ = self.dock.send(dock::Cmd::MoveRunning(key, to));
+    }
+
+    pub fn dock_close(&self, key: String) {
+        let _ = self.dock.send(dock::Cmd::Close(key));
     }
 
     pub fn dock_launch(&self, key: String) {

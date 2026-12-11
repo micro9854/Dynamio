@@ -140,6 +140,8 @@ fn default_sources(recursive: bool) -> Vec<Source> {
         let pics = home.join("Pictures");
         out.push(Source { dir: pics.join("Wallpapers"), recursive, picky: false });
         out.push(Source { dir: pics, recursive, picky: true });
+        // Downloaded wallpapers often stay in Downloads; only big landscape images count.
+        out.push(Source { dir: home.join("Downloads"), recursive: false, picky: true });
     }
     if let Some(dir) = dynamio_win::wallpaper::current_wallpaper().and_then(|p| p.parent().map(Path::to_path_buf)) {
         // Skip Windows' own cache folder; this is often Downloads, so don't dig into it.

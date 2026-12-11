@@ -20,6 +20,8 @@ fn main() -> anyhow::Result<()> {
     let drawer = DrawerWindow::new()?;
     let dock = DockWindow::new()?;
     let walls = WallpaperWindow::new()?;
+    let menu = MenuWindow::new()?;
+    let transition = TransitionWindow::new()?;
 
     // Never leave the user without a taskbar, even if we crash.
     let default_hook = std::panic::take_hook();
@@ -28,7 +30,7 @@ fn main() -> anyhow::Result<()> {
         default_hook(info);
     }));
 
-    app::App::install(cfg, cfg_path, bar, drawer, dock, walls)?;
+    app::App::install(cfg, cfg_path, bar, drawer, dock, walls, menu, transition)?;
     // The hook is called on this (UI) thread's message loop. winit registers raw keyboard
     // input once the loop is running, which silences the hook, so undo that shortly after.
     dynamio_win::winkey::start(app::on_win_tap);

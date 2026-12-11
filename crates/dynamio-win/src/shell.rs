@@ -1,6 +1,53 @@
 //! Launching things and a few session actions.
 
 use std::path::{Path, PathBuf};
+
+/// Splits what the user typed in the launcher into ShellExecute's file + parameters, the
+/// way the Run dialog does: `cmd /k dir` -> (`cmd`, `/k dir`); quoted paths stay whole;
+/// bare domains (`youtube.com`) become https URLs.
+pub fn split_command(input: &str) -> (String, Option<String>) {
+    let s = input.trim();
+    if let Some(rest) = s.strip_prefix('"') {
+        if let Some(end) = rest.find('"') {
+            let args = rest[end + 1..].trim();
+            return (rest[..end].to_string(), (!args.is_empty()).then(|| args.to_string()));
+        }
+    }
+    // A whole existing path (may contain spaces) or a URI is taken as-is.
+    if Path::new(s).exists() || s.contains("://") || s.ends_with(':') {
+        return (s.to_string(), None);
+    }
+    let (file, args) = match s.split_once(char::is_whitespace) {
+        Some((f, a)) => (f.to_string(), Some(a.trim().to_string())),
+        None => (s.to_string(), None),
+    };
+    // `example.com` / `example.com/path`: a website, not a program.
+    let host = file.split('/').next().unwrap_or("");
+    let looks_web = args.is_none()
+        && host.contains('.')
+        && !host.to_ascii_lowercase().ends_with(".exe")
+        && host.rsplit('.').next().is_some_and(|tld| tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic()));
+    if looks_web {
+        return (format!("https://{file}"), None);
+    }
+    (file, args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_command;
+
+    #[test]
+    fn splits_like_the_run_dialog() {
+        assert_eq!(split_command("notepad"), ("notepad".into(), None));
+        assert_eq!(split_command("cmd /k dir"), ("cmd".into(), Some("/k dir".into())));
+        assert_eq!(split_command("\"C:\\My App\\a.exe\" -x"), ("C:\\My App\\a.exe".into(), Some("-x".into())));
+        assert_eq!(split_command("youtube.com"), ("https://youtube.com".into(), None));
+        assert_eq!(split_command("ms-settings:"), ("ms-settings:".into(), None));
+        assert_eq!(split_command("https://a.b/c d"), ("https://a.b/c d".into(), None));
+        assert_eq!(split_command("setup.exe"), ("setup.exe".into(), None));
+    }
+}
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::System::Shutdown::LockWorkStation;
 use windows::Win32::UI::Shell::ShellExecuteW;
@@ -40,11 +87,68 @@ pub fn lock_workstation() {
 #[derive(Debug, Clone)]
 pub struct StartMenuEntry {
     pub name: String,
-    pub path: PathBuf,
+    /// What to hand to ShellExecute: `shell:AppsFolder\<id>` or a shortcut path.
+    pub target: String,
 }
 
-/// Shortcuts from the per-user and all-users Start Menu, de-duplicated by name.
+/// Everything Start can launch: the shell's Apps folder (desktop programs, Store/MSIX apps
+/// like Store Firefox, shortcuts) plus the Start Menu shortcut folders as a fallback.
+/// Takes a moment; call off the UI thread (it initialises COM itself).
 pub fn start_menu_entries() -> Vec<StartMenuEntry> {
+    crate::com_init_sta();
+    let mut out = apps_folder_entries().unwrap_or_else(|e| {
+        log::warn!("could not list the Apps folder: {e}");
+        Vec::new()
+    });
+    out.extend(shortcut_entries());
+    out.retain(|e| {
+        let l = e.name.to_lowercase();
+        !(l.contains("uninstall") || l.contains("readme") || l.is_empty())
+    });
+    // Stable sort keeps the Apps folder entry when a shortcut has the same name.
+    out.sort_by_key(|e| e.name.to_lowercase());
+    out.dedup_by(|a, b| a.name.eq_ignore_ascii_case(&b.name));
+    out
+}
+
+fn apps_folder_entries() -> windows::core::Result<Vec<StartMenuEntry>> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{
+        BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, SHGetKnownFolderItem, KF_FLAG_DEFAULT,
+        SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, SIGDN,
+    };
+    unsafe fn text(item: &IShellItem, kind: SIGDN) -> Option<String> {
+        unsafe {
+            let p = item.GetDisplayName(kind).ok()?;
+            let s = p.to_string().ok();
+            CoTaskMemFree(Some(p.0 as *const _));
+            s
+        }
+    }
+    let mut out = Vec::new();
+    unsafe {
+        let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None)?;
+        let items: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
+        loop {
+            let mut batch: [Option<IShellItem>; 32] = Default::default();
+            let mut fetched = 0u32;
+            let _ = items.Next(&mut batch, Some(&mut fetched));
+            if fetched == 0 {
+                break;
+            }
+            for item in batch.iter().take(fetched as usize).flatten() {
+                let (Some(name), Some(id)) = (text(item, SIGDN_NORMALDISPLAY), text(item, SIGDN_PARENTRELATIVEPARSING)) else {
+                    continue;
+                };
+                out.push(StartMenuEntry { name, target: format!(r"shell:AppsFolder\{id}") });
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Shortcuts from the per-user and all-users Start Menu folders.
+fn shortcut_entries() -> Vec<StartMenuEntry> {
     let mut roots = Vec::new();
     if let Some(p) = std::env::var_os("ProgramData") {
         roots.push(PathBuf::from(p).join(r"Microsoft\Windows\Start Menu\Programs"));
@@ -56,8 +160,6 @@ pub fn start_menu_entries() -> Vec<StartMenuEntry> {
     for root in roots {
         walk(&root, 0, &mut out);
     }
-    out.sort_by_key(|e| e.name.to_lowercase());
-    out.dedup_by(|a, b| a.name.eq_ignore_ascii_case(&b.name));
     out
 }
 
@@ -76,10 +178,6 @@ fn walk(dir: &Path, depth: u32, out: &mut Vec<StartMenuEntry>) {
             continue;
         }
         let Some(name) = path.file_stem().and_then(|s| s.to_str()).map(str::to_owned) else { continue };
-        let lower = name.to_lowercase();
-        if lower.contains("uninstall") || lower.contains("readme") {
-            continue;
-        }
-        out.push(StartMenuEntry { name, path });
+        out.push(StartMenuEntry { name, target: path.to_string_lossy().into_owned() });
     }
 }

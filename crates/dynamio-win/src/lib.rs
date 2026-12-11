@@ -2,6 +2,7 @@
 #![cfg(windows)]
 
 pub mod appbar;
+pub mod autostart;
 pub mod apps;
 pub mod audio;
 pub mod desktops;
@@ -9,6 +10,7 @@ pub mod hotkey;
 pub mod icons;
 pub mod display;
 pub mod taskbar;
+pub mod tray;
 pub mod winkey;
 pub mod loopback;
 pub mod media;

@@ -54,7 +54,7 @@ pub fn icon_for_path(path: &str, size: u32) -> Option<ArtImage> {
     img
 }
 
-fn hicon_to_rgba(icon: HICON) -> Option<ArtImage> {
+pub(crate) fn hicon_to_rgba(icon: HICON) -> Option<ArtImage> {
     unsafe {
         let mut ii = ICONINFO::default();
         GetIconInfo(icon, &mut ii).ok()?;

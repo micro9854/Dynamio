@@ -129,3 +129,32 @@ pub fn focus(handle: &impl HasWindowHandle) {
         let _ = unsafe { SetForegroundWindow(hwnd) };
     }
 }
+
+/// Puts a (non-topmost) window directly above the desktop: under every app window, over
+/// the wallpaper and desktop icons. Used for the wallpaper transition.
+pub fn place_above_desktop(handle: &impl HasWindowHandle) {
+    use windows::core::w;
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetClassNameW, GetWindow, GW_HWNDPREV, HWND_TOP};
+    let Ok(me) = hwnd_of(handle) else { return };
+    unsafe {
+        let class = |h: HWND| {
+            let mut buf = [0u16; 32];
+            let n = GetClassNameW(h, &mut buf) as usize;
+            String::from_utf16_lossy(&buf[..n])
+        };
+        let Ok(mut desk) = FindWindowW(w!("Progman"), None) else { return };
+        // Older Windows puts a WorkerW (wallpaper / icons) just above Progman: skip those too.
+        while let Ok(prev) = GetWindow(desk, GW_HWNDPREV) {
+            if prev.is_invalid() || prev == me || class(prev) != "WorkerW" {
+                break;
+            }
+            desk = prev;
+        }
+        let above = GetWindow(desk, GW_HWNDPREV).ok().filter(|h| !h.is_invalid());
+        if above == Some(me) {
+            return; // already in place
+        }
+        let after = above.unwrap_or(HWND_TOP);
+        let _ = SetWindowPos(me, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}

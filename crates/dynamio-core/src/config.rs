@@ -170,6 +170,8 @@ pub struct BarConfig {
     pub show_desktops: bool,
     pub show_media: bool,
     pub show_seconds: bool,
+    /// Background apps' tray icons (the notification area).
+    pub tray: bool,
     pub style: BarStyle,
     /// Slide away until the mouse touches the top edge (gives the space back to apps).
     pub auto_hide: bool,
@@ -210,6 +212,7 @@ impl Default for BarConfig {
             show_desktops: true,
             show_media: true,
             show_seconds: true,
+            tray: true,
             style: BarStyle::Floating,
             auto_hide: false,
         }

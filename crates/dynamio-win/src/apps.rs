@@ -158,3 +158,12 @@ pub fn foreground_is_fullscreen(skip_pid: u32) -> bool {
         r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
     }
 }
+
+/// Politely asks a window to close (as if its X button was clicked).
+pub fn close(h: isize) {
+    use windows::Win32::Foundation::WPARAM;
+    use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+    unsafe {
+        let _ = PostMessageW(Some(hwnd(h)), WM_CLOSE, WPARAM(0), LPARAM(0));
+    }
+}

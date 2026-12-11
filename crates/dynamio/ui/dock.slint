@@ -27,6 +27,18 @@ export component DockWindow inherits Window {
 
     callback clicked(int);
     callback launch-new(int);
+    callback context(int);
+    callback reorder(int, int);              // from, to
+
+    // Dragging an icon along the dock.
+    property <int> drag-index: -1;
+    property <length> drag-dx: 0px;
+    property <bool> dragging: root.drag-index >= 0;
+    property <bool> just-dragged: false;
+    property <length> step: root.icon-size + 6px;
+    property <int> drag-target: root.dragging
+        ? max(0, min(root.items.length - 1, root.drag-index + round(root.drag-dx / root.step)))
+        : -1;
     callback open-launcher();
 
     property <int> hovered: -2;              // -1 = launcher button, -2 = nothing
@@ -90,16 +102,26 @@ export component DockWindow inherits Window {
 
             // ---- apps ----
             for e[i] in root.items: slot := Rectangle {
-                property <int> d: root.hovered == -2 ? 99 : abs(i - root.hovered);
+                property <int> d: root.hovered == -2 || root.dragging ? 99 : abs(i - root.hovered);
                 property <length> grow: self.d == 0 ? 14px : (self.d == 1 ? 6px : 0px);
+                property <bool> held: i == root.drag-index;
+                // Follow the pointer while held; neighbours slide aside to make room.
+                property <length> shift: !root.dragging ? 0px
+                    : self.held ? root.drag-dx
+                    : (i > root.drag-index && i <= root.drag-target) ? -root.step
+                    : (i < root.drag-index && i >= root.drag-target) ? root.step
+                    : 0px;
+                z: self.held ? 10 : 0;
                 width: root.icon-size + self.grow;
                 animate width { duration: 300ms; easing: cubic-bezier(0.34, 1.45, 0.64, 1); }
+                animate shift { duration: root.dragging && !self.held ? 240ms : 0ms; easing: cubic-bezier(0.34, 1.3, 0.64, 1); }
 
                 Rectangle {
-                    width: parent.width - (ta.pressed ? 6px : 0px);
+                    width: parent.width - (ta.pressed && !slot.held ? 6px : 0px) + (slot.held ? 6px : 0px);
                     height: self.width;
-                    x: (parent.width - self.width) / 2;
-                    y: parent.height - self.height - 9px;
+                    x: (parent.width - self.width) / 2 + slot.shift;
+                    y: parent.height - self.height - 9px - (slot.held ? 8px : 0px);
+                    animate y { duration: 200ms; easing: ease-out; }
                     animate width { duration: 140ms; }
                     // Hover plate behind the icon.
                     Rectangle {
@@ -129,7 +151,8 @@ export component DockWindow inherits Window {
                     height: 4px;
                     border-radius: 2px;
                     width: e.focused ? 18px : (e.running ? 5px : 0px);
-                    x: (parent.width - self.width) / 2;
+                    x: (parent.width - self.width) / 2 + slot.shift;
+                    opacity: slot.held ? 0 : 1;
                     background: e.focused ? Theme.primary : Theme.on-surface-variant;
                     animate width { duration: 380ms; easing: cubic-bezier(0.34, 1.45, 0.64, 1); }
                     animate background { duration: 200ms; }
@@ -140,10 +163,30 @@ export component DockWindow inherits Window {
                     changed has-hover => {
                         if (self.has-hover) { root.hovered = i; } else if (root.hovered == i) { root.hovered = -2; }
                     }
-                    clicked => { root.clicked(i); }
+                    clicked => {
+                        if (root.just-dragged) { root.just-dragged = false; } else { root.clicked(i); }
+                    }
+                    moved => {
+                        if (self.pressed && (slot.held || abs(self.mouse-x - self.pressed-x) > 8px)) {
+                            root.drag-index = i;
+                            root.drag-dx = self.mouse-x - self.pressed-x;
+                        }
+                    }
                     pointer-event(ev) => {
+                        if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) {
+                            root.just-dragged = false;
+                        }
+                        if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up && slot.held) {
+                            root.just-dragged = true;
+                            root.reorder(i, root.drag-target);
+                            root.drag-index = -1;
+                            root.drag-dx = 0px;
+                        }
                         if (ev.button == PointerEventButton.middle && ev.kind == PointerEventKind.up) {
                             root.launch-new(i);
+                        }
+                        if (ev.button == PointerEventButton.right && ev.kind == PointerEventKind.up) {
+                            root.context(i);
                         }
                     }
                 }

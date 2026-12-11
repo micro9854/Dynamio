@@ -75,8 +75,20 @@ pub struct DockItem {
     pub name: String,
     pub icon: Option<Arc<ArtImage>>,
     pub pinned: bool,
+    /// Position in `dock.pinned`, for unpinning.
+    pub pin_index: Option<usize>,
+    /// Executable path, empty when unknown (used for pinning).
+    pub exe: String,
     pub windows: usize,
     pub focused: bool,
+}
+
+/// A background app's notification-area (system tray) icon.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrayIcon {
+    pub key: String,
+    pub tip: String,
+    pub icon: Option<Arc<ArtImage>>,
 }
 
 /// A wallpaper card for the picker: two pre-masked slanted thumbnails (wide = selected).
@@ -126,6 +138,7 @@ pub enum ServiceEvent {
     Media(Option<Box<MediaState>>),
     Spectrum(crate::spectrum::SpectrumFrame),
     Dock(Vec<DockItem>),
+    Tray(Vec<TrayIcon>),
     /// Wallpaper files found by a scan (sorted), before any thumbnails exist.
     WallpaperList(Vec<std::path::PathBuf>),
     WallpaperThumb(Box<WallThumb>),

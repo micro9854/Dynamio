@@ -31,6 +31,7 @@ reserve_space = true       # maximized windows stop below the bar instead of und
 show_desktops = true      # virtual-desktop pills (click to switch)
 show_media = true          # now-playing chip with album art
 show_seconds = true
+tray = true                # background apps' icons (system tray); click / right-click like Windows
 
 [drawer]
 width = 780
@@ -72,8 +73,8 @@ command = "explorer.exe"
 glyph = ""
 
 [wallpapers]
-# Folders for the picker. Empty = Pictures\Wallpapers, Pictures (minus Screenshots/Camera Roll)
-# and the current wallpaper's folder. %VARS% are expanded, e.g. "%USERPROFILE%\\Wallpapers".
+# Folders for the picker. Empty = Pictures\Wallpapers, Pictures (minus Screenshots/Camera Roll),
+# Downloads and the current wallpaper's folder (only wallpaper-shaped images outside Wallpapers). %VARS% are expanded, e.g. "%USERPROFILE%\\Wallpapers".
 folders = []
 recursive = true
 max = 100

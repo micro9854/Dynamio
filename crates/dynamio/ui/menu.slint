@@ -1,0 +1,142 @@
+import { Theme, Motion } from "theme.slint";
+import { Glyph } from "components.slint";
+
+export struct MenuItem {
+    glyph: string,
+    label: string,
+    danger: bool,
+}
+
+// A small popup menu in Dynamio's style (used by the dock's right-click).
+// The window is sized by Rust to fit: header + rows + padding.
+export component MenuWindow inherits Window {
+    title: "Dynamio Menu";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    default-font-family: Theme.font;
+
+    in property <string> heading;
+    in property <image> app-icon;
+    in property <bool> has-icon;
+    in property <[MenuItem]> items;
+    in property <bool> open: false;
+    in-out property <int> current: -1;
+
+    callback picked(int);
+    callback dismissed();
+
+    out property <length> pad: 6px;
+    out property <length> head-h: 40px;
+    out property <length> row-h: 36px;
+    out property <length> menu-w: 236px;
+
+    public function focus-keys() { keys.focus(); }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { root.dismissed(); return accept; }
+            if (e.text == Key.DownArrow || e.text == Key.Tab) {
+                root.current = root.current < 0 ? 0 : mod(root.current + 1, root.items.length);
+                return accept;
+            }
+            if (e.text == Key.UpArrow) {
+                root.current = root.current <= 0 ? root.items.length - 1 : root.current - 1;
+                return accept;
+            }
+            if (e.text == Key.Return || e.text == " ") {
+                if (root.current >= 0) { root.picked(root.current); }
+                return accept;
+            }
+            reject
+        }
+
+        panel := Rectangle {
+            property <length> lift: root.open ? 0px : 10px;
+            x: 4px;
+            y: 4px + self.lift;
+            width: root.width - 8px;
+            height: root.height - 8px;
+            opacity: root.open ? 1 : 0;
+            border-radius: 18px;
+            background: Theme.surface.with-alpha(min(1, Theme.surface-opacity + 0.15));
+            border-width: 1px;
+            border-color: Theme.outline-variant.with-alpha(0.6);
+            animate lift { duration: 420ms; easing: cubic-bezier(0.34, 1.5, 0.64, 1); }
+            animate opacity { duration: 180ms; }
+
+            // Header: app icon + name.
+            HorizontalLayout {
+                x: root.pad + 8px;
+                y: root.pad;
+                width: parent.width - 2 * root.pad - 16px;
+                height: root.head-h;
+                spacing: 10px;
+                Rectangle {
+                    width: 22px;
+                    if root.has-icon: Image {
+                        width: 22px;
+                        height: 22px;
+                        source: root.app-icon;
+                        image-fit: contain;
+                    }
+                    if !root.has-icon: Glyph { text: "\u{E71D}"; font-size: 15px; color: Theme.on-surface-variant; }
+                }
+                Text {
+                    vertical-alignment: center;
+                    text: root.heading;
+                    overflow: elide;
+                    font-size: 13px;
+                    font-weight: 700;
+                    color: Theme.on-surface;
+                }
+            }
+            Rectangle {
+                x: root.pad + 8px;
+                y: root.pad + root.head-h - 1px;
+                width: parent.width - 2 * root.pad - 16px;
+                height: 1px;
+                background: Theme.outline-variant.with-alpha(0.6);
+            }
+
+            for it[i] in root.items: row := Rectangle {
+                property <bool> hot: ta.has-hover || root.current == i;
+                // Rows cascade in after the panel.
+                property <length> drop: root.open ? 0px : 6px;
+                x: root.pad;
+                y: root.pad + root.head-h + 4px + i * root.row-h + self.drop;
+                width: parent.width - 2 * root.pad;
+                height: root.row-h;
+                border-radius: 12px;
+                background: self.hot ? (it.danger ? Theme.error.with-alpha(0.16) : Theme.secondary-container) : transparent;
+                animate background { duration: Motion.fast; }
+                animate drop { duration: 380ms; delay: root.open ? i * 30ms + 40ms : 0ms; easing: cubic-bezier(0.34, 1.5, 0.64, 1); }
+
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 12px;
+                    Glyph {
+                        width: 16px;
+                        text: it.glyph;
+                        font-size: 14px;
+                        color: it.danger ? Theme.error
+                                         : (row.hot ? Theme.on-surface : Theme.on-surface-variant);
+                    }
+                    Text {
+                        vertical-alignment: center;
+                        text: it.label;
+                        font-size: 13px;
+                        color: it.danger ? Theme.error
+                                         : Theme.on-surface;
+                    }
+                }
+                ta := TouchArea {
+                    mouse-cursor: pointer;
+                    changed has-hover => { if (self.has-hover) { root.current = i; } }
+                    clicked => { root.picked(i); }
+                }
+            }
+        }
+    }
+}
