@@ -78,6 +78,7 @@ pub struct App {
     /// Screen-fitted pictures ready to wipe to (the last couple picked or highlighted).
     wipe_cache: Vec<Arc<wipe::Picture>>,
     wipe_loading: Vec<PathBuf>,
+    wipe_frames: u32,
     /// Picked while a wipe was running; goes next.
     wipe_queued: Option<PathBuf>,
     transition_styled: bool,
@@ -182,6 +183,7 @@ impl App {
             wipe: Wipe::Idle,
             wipe_cache: Vec::new(),
             wipe_loading: Vec::new(),
+            wipe_frames: 0,
             wipe_queued: None,
             transition_styled: false,
             transition_timer: Timer::default(),
@@ -706,9 +708,13 @@ impl App {
         win::place_above_desktop(&t.window().window_handle());
         t.set_picture(pic.image());
         self.wipe = Wipe::Running { pic, start: Instant::now() };
+        self.wipe_frames = 0;
         self.wipe_frame();
         self.transition.set_active(true);
-        self.transition_timer.start(TimerMode::Repeated, Duration::from_millis(7), || with_app(|a| a.wipe_frame()));
+        // Frames are paced by painting (see init_transition): the next one is built only
+        // after the last was drawn, so the event loop always gets to repaint. This timer is
+        // just a backstop in case a paint gets skipped.
+        self.transition_timer.start(TimerMode::Repeated, Duration::from_millis(40), || with_app(|a| a.wipe_frame()));
     }
 
     fn wipe_frame(&mut self) {
@@ -723,6 +729,7 @@ impl App {
         if t >= 1.0 {
             // Fully covered: show the plain picture, then switch the real wallpaper under it.
             self.transition_timer.stop();
+            log::debug!("wipe: {} frames", self.wipe_frames);
             tr.set_top_clip(pic.h as f32);
             tr.set_bottom_clip(pic.h as f32);
             tr.set_strip_rows(0.0);
@@ -745,6 +752,7 @@ impl App {
         tr.set_bottom_strip_y(y_bot as f32);
         tr.set_top_strip(wipe::strip(&pic, &g, y_top, rows, true));
         tr.set_bottom_strip(wipe::strip(&pic, &g, y_bot, rows, false));
+        self.wipe_frames += 1;
     }
 
     /// The real wallpaper now matches the overlay: drop it.
@@ -774,6 +782,21 @@ impl App {
         if let Err(e) = self.transition.show() {
             log::warn!("transition window unavailable: {e}");
             return;
+        }
+        let paced = self.transition.window().set_rendering_notifier(|state, _| {
+            if matches!(state, slint::RenderingState::AfterRendering) {
+                // Build the next wipe frame once this one is on screen.
+                Timer::single_shot(Duration::ZERO, || {
+                    with_app(|a| {
+                        if matches!(a.wipe, Wipe::Running { .. }) {
+                            a.wipe_frame();
+                        }
+                    })
+                });
+            }
+        });
+        if let Err(e) = paced {
+            log::warn!("wipe pacing unavailable ({e:?}); using a timer");
         }
         style_when_ready(Surface::Transition, 0);
     }

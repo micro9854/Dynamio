@@ -123,8 +123,15 @@ pub fn strip(p: &Picture, g: &Geometry, y0: i32, rows: u32, top: bool) -> Image 
     let w = p.w as usize;
     let period = 2.0 * g.depth;
     let scale = p.h as f32 / 1080.0;
-    let core_w = 1.1 * scale.max(1.0);
-    let halo_w = 9.0 * scale.max(1.0);
+    // Glow: a thin bright core and a soft halo, as smooth polynomial bumps (cheap, and
+    // exactly zero beyond their radius so most pixels skip the maths).
+    let core_r = 2.6 * scale.max(1.0);
+    let halo_r = 20.0 * scale.max(1.0);
+    let bump = |d: f32, r: f32| {
+        let x = d / r;
+        let y = (1.0 - x * x).max(0.0);
+        y * y
+    };
     let [ar, ag, ab] = p.accent.map(|v| v as f32);
     // Tooth boundary per column, computed once per strip.
     let bound: Vec<f32> = (0..w)
@@ -148,18 +155,23 @@ pub fn strip(p: &Picture, g: &Geometry, y0: i32, rows: u32, top: bool) -> Image 
             // Signed distance to the 45° edge, positive on the revealed side.
             let dv = if top { bound[x] - yc } else { yc - bound[x] };
             let d = dv * std::f32::consts::FRAC_1_SQRT_2;
+            let i = x * 4;
+            let far = g.glow <= 0.0 || d.abs() >= halo_r;
+            if far {
+                if d <= -0.5 {
+                    continue; // not revealed yet: stays transparent
+                }
+                if d >= 0.5 {
+                    row_out[i..i + 3].copy_from_slice(&src[i..i + 3]);
+                    row_out[i + 3] = 255;
+                    continue;
+                }
+            }
             let cov = (d + 0.5).clamp(0.0, 1.0);
-            let glow = if g.glow > 0.0 {
-                let c = (-(d / core_w) * (d / core_w)).exp();
-                let h = (-(d / halo_w) * (d / halo_w)).exp();
-                ((c * 0.95 + h * 0.5) * g.glow).min(1.0)
-            } else {
-                0.0
-            };
+            let glow = if far { 0.0 } else { ((bump(d, core_r) * 0.95 + bump(d, halo_r) * 0.45) * g.glow).min(1.0) };
             if cov <= 0.0 && glow < 0.004 {
                 continue;
             }
-            let i = x * 4;
             // Premultiplied: picture under the glow.
             let keep = 1.0 - glow;
             row_out[i] = (src[i] as f32 * cov * keep + ar * glow) as u8;
