@@ -16,6 +16,36 @@ pub struct Config {
     pub telemetry: TelemetryConfig,
     pub launcher: LauncherConfig,
     pub visualizer: VisualizerConfig,
+    pub dock: DockConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DockConfig {
+    pub enabled: bool,
+    /// Hide the Windows taskbar while Dynamio runs (restored on quit).
+    pub hide_windows_taskbar: bool,
+    /// Keep maximized windows from going under the dock.
+    pub reserve_space: bool,
+    pub icon_size: u32,
+    pub pinned: Vec<AppSpec>,
+}
+
+impl Default for DockConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            hide_windows_taskbar: true,
+            reserve_space: true,
+            icon_size: 44,
+            pinned: vec![AppSpec {
+                name: "File Explorer".into(),
+                command: "explorer.exe".into(),
+                args: None,
+                glyph: None,
+            }],
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -109,6 +139,8 @@ pub struct BarConfig {
     pub height: u32,
     pub margin: u32,
     pub click_through: bool,
+    /// Register as an AppBar so maximized windows stop below the bar.
+    pub reserve_space: bool,
     pub show_desktops: bool,
     pub show_media: bool,
     pub show_seconds: bool,
@@ -121,6 +153,7 @@ impl Default for BarConfig {
             height: 44,
             margin: 8,
             click_through: false,
+            reserve_space: true,
             show_desktops: true,
             show_media: true,
             show_seconds: true,

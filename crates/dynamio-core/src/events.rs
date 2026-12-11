@@ -67,6 +67,18 @@ impl MediaState {
     }
 }
 
+/// One icon in the dock: a pinned app, a running app, or both.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DockItem {
+    /// Stable identity (normalised exe path, or a window handle for frame-hosted apps).
+    pub key: String,
+    pub name: String,
+    pub icon: Option<Arc<ArtImage>>,
+    pub pinned: bool,
+    pub windows: usize,
+    pub focused: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HotkeyAction {
     ToggleDrawer,
@@ -95,6 +107,9 @@ pub enum ServiceEvent {
     /// `None` when no media session exists.
     Media(Option<Box<MediaState>>),
     Spectrum(crate::spectrum::SpectrumFrame),
+    Dock(Vec<DockItem>),
+    /// A fullscreen app (game, video) owns the foreground on the primary monitor.
+    Fullscreen(bool),
     ConfigReloaded(Box<Config>),
     ConfigError(String),
     Hotkey(HotkeyAction),

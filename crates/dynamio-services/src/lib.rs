@@ -2,6 +2,7 @@
 //! channel, and reports through a [`Sink`]. Nothing here knows about the UI toolkit.
 
 pub mod config_watch;
+pub mod dock;
 pub mod media;
 pub mod palette;
 pub mod telemetry;
@@ -18,6 +19,8 @@ pub struct Services {
     config: Sender<config_watch::Cmd>,
     media: Sender<media::Cmd>,
     visualizer: Sender<visualizer::Cmd>,
+    dock: Sender<dock::Cmd>,
+    dock_settings: dock::Settings,
     visualizer_active: bool,
     bands: usize,
     hotkeys: Option<HotkeyThread>,
@@ -28,7 +31,20 @@ pub struct Services {
 impl Services {
     pub fn start(cfg: &Config, cfg_path: PathBuf, sink: Sink) -> Self {
         let export = scheme_export_path(cfg, &cfg_path);
+        let dock_settings = dock_settings(cfg);
+        // Remember the user's original taskbar state next to the config, so a crash can
+        // never leave them without one: the next start (or quitting) restores it.
+        if let Some(dir) = cfg_path.parent() {
+            dynamio_win::taskbar::init(&dir.join(".taskbar-hidden"));
+        }
+        if dock_settings.hide_taskbar {
+            dynamio_win::taskbar::hide();
+        } else {
+            dynamio_win::taskbar::restore_if_needed();
+        }
         let mut s = Self {
+            dock: dock::spawn(dock_settings.clone(), sink.clone()),
+            dock_settings,
             palette: palette::spawn(palette::Settings::from_config(cfg, export), sink.clone()),
             telemetry: telemetry::spawn(cfg.telemetry.interval_ms, sink.clone()),
             config: config_watch::spawn(cfg_path, sink.clone()),
@@ -56,6 +72,19 @@ impl Services {
         if cfg.general.hotkey != self.hotkey_spec {
             self.rebind_hotkeys(&cfg.general.hotkey);
         }
+        let ds = dock_settings(cfg);
+        if ds != self.dock_settings {
+            self.dock_settings = ds.clone();
+            let _ = self.dock.send(dock::Cmd::Reconfigure(ds));
+        }
+    }
+
+    pub fn dock_click(&self, key: String) {
+        let _ = self.dock.send(dock::Cmd::Click(key));
+    }
+
+    pub fn dock_launch(&self, key: String) {
+        let _ = self.dock.send(dock::Cmd::Launch(key));
     }
 
     pub fn set_volume(&self, v: f32) {
@@ -114,6 +143,17 @@ impl Drop for Services {
         let _ = self.config.send(config_watch::Cmd::Shutdown);
         let _ = self.media.send(media::Cmd::Shutdown);
         let _ = self.visualizer.send(visualizer::Cmd::Shutdown);
+        let _ = self.dock.send(dock::Cmd::Shutdown);
+        // Always give the user their taskbar back.
+        dynamio_win::taskbar::show();
+    }
+}
+
+fn dock_settings(cfg: &Config) -> dock::Settings {
+    dock::Settings {
+        pinned: cfg.dock.pinned.clone(),
+        icon_px: cfg.dock.icon_size.clamp(16, 128),
+        hide_taskbar: cfg.dock.enabled && cfg.dock.hide_windows_taskbar,
     }
 }
 

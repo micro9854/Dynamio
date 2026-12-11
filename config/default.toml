@@ -23,13 +23,26 @@ enabled = true
 height = 44
 margin = 8
 click_through = false
-show_desktops = true       # virtual-desktop pills (click to switch)
+reserve_space = true       # maximized windows stop below the bar instead of under it
+show_desktops = true      # virtual-desktop pills (click to switch)
 show_media = true          # now-playing chip with album art
 show_seconds = true
 
 [drawer]
 width = 780
 height = 600
+
+[dock]
+enabled = true
+hide_windows_taskbar = true   # restored automatically when Dynamio quits
+reserve_space = true
+icon_size = 44
+# Click: focus / minimize / cycle windows.  Middle-click: open a new window.
+# Running apps appear after the pinned ones.
+
+[[dock.pinned]]
+name = "File Explorer"
+command = "explorer.exe"
 
 [visualizer]
 enabled = true             # capture system audio for the spectrum + reactive rings

@@ -13,6 +13,13 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for design, crate layout and mi
   surface cross-fades to the new scheme when the wallpaper changes. Exported to `scheme.json`.
 * **Bar**: springy virtual-desktop pills (click to switch), stacked clock, now-playing chip
   with spinning album art and a live audio meter, CPU/RAM/volume/battery pills.
+* **No overlap**: the bar and dock reserve their screen space (Windows AppBars), so maximized
+  windows stop between them instead of sliding underneath.
+* **Dock** (replaces the Windows taskbar): pinned + running apps with real icons, hover
+  magnification, running dots that stretch for the focused app. Click to focus/minimize/cycle,
+  middle-click for a new window. The Windows taskbar is hidden while Dynamio runs and restored
+  on quit (or on the next start, if Dynamio crashed). Bar and dock get out of the way for
+  fullscreen games and video.
 * **Dashboard** (Win+Alt+Space), a panel that unfolds from the bar with three sliding pages:
   * **Launcher**: fuzzy search over your apps, Start Menu and built-in actions.
   * **Media**: an "orbit" around the album art with rings that pulse to the beat, info nodes,

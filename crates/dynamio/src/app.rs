@@ -2,19 +2,22 @@
 //! (via `invoke_from_event_loop`) and UI callbacks (via `defer`) can reach it.
 
 use crate::launcher::{self, Action, Builtin, Entry};
-use crate::{AppEntry, BarWindow, DrawerWindow, Theme};
+use crate::{AppEntry, BarWindow, DockEntry, DockWindow, DrawerWindow, Theme};
 use dynamio_core::config::{Appearance, Backdrop, Config};
 use dynamio_core::spectrum::SpectrumFrame;
 use dynamio_core::{
-    AudioState, Desktops, HotkeyAction, MediaState, PowerState, Rgb, ServiceEvent, Sink, SystemStats, ThemeTokens,
+    ArtImage, AudioState, Desktops, DockItem, HotkeyAction, MediaState, PowerState, Rgb, ServiceEvent, Sink,
+    SystemStats, ThemeTokens,
 };
 use dynamio_services::{media::Cmd as MediaCmd, Services};
+use dynamio_win::appbar::{self, Edge};
 use dynamio_win::{monitor, shell, time, window as win};
 use slint::{
     Color, ComponentHandle, Image, Model, ModelRc, PhysicalPosition, PhysicalSize, Rgba8Pixel, SharedPixelBuffer,
     SharedString, Timer, TimerMode, VecModel,
 };
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -51,6 +54,12 @@ pub struct App {
     cfg_path: PathBuf,
     bar: BarWindow,
     drawer: DrawerWindow,
+    dock: DockWindow,
+    dock_model: Rc<VecModel<DockEntry>>,
+    dock_keys: Vec<String>,
+    dock_icons: HashMap<String, (usize, Image)>,
+    dock_styled: bool,
+    fullscreen: bool,
     services: Services,
     theme: ThemeTokens,
     audio: AudioState,
@@ -74,7 +83,13 @@ pub struct App {
 }
 
 impl App {
-    pub fn install(cfg: Config, cfg_path: PathBuf, bar: BarWindow, drawer: DrawerWindow) -> anyhow::Result<()> {
+    pub fn install(
+        cfg: Config,
+        cfg_path: PathBuf,
+        bar: BarWindow,
+        drawer: DrawerWindow,
+        dock: DockWindow,
+    ) -> anyhow::Result<()> {
         let sink: Sink = Arc::new(|ev: ServiceEvent| {
             let _ = slint::invoke_from_event_loop(move || with_app(|app| app.handle(ev)));
         });
@@ -88,8 +103,16 @@ impl App {
         drawer.set_spectrum(ModelRc::from(spectrum.clone()));
         drawer.set_swatches(ModelRc::from(swatches.clone()));
         bar.set_meter(ModelRc::from(meter.clone()));
+        let dock_model = Rc::new(VecModel::<DockEntry>::default());
+        dock.set_items(ModelRc::from(dock_model.clone()));
 
         let app = App {
+            dock,
+            dock_model,
+            dock_keys: Vec::new(),
+            dock_icons: HashMap::new(),
+            dock_styled: false,
+            fullscreen: false,
             entries: launcher::build_entries(&cfg),
             theme: ThemeTokens::fallback(true),
             cfg,
@@ -121,12 +144,20 @@ impl App {
             app.start_clock();
             app.apply_theme();
             app.apply_bar_config();
+            app.apply_dock_config();
         });
         Ok(())
     }
 
-    /// Drops services (stopping threads and unregistering hotkeys).
+    /// Gives back reserved screen space, then drops services (which restores the taskbar).
     pub fn uninstall() {
+        with_app(|a| {
+            for h in [a.bar.window().window_handle(), a.dock.window().window_handle()] {
+                if let Ok(hwnd) = win::hwnd_of(&h) {
+                    appbar::release(hwnd);
+                }
+            }
+        });
         APP.with(|cell| cell.borrow_mut().take());
     }
 
@@ -139,6 +170,11 @@ impl App {
         bar.on_volume_step(|dir| {
             defer(move |a| a.services.set_volume((a.audio.volume + dir as f32 * 0.04).clamp(0.0, 1.0)))
         });
+
+        let k = &self.dock;
+        k.on_clicked(|i| defer(move |a| a.dock_action(i as usize, false)));
+        k.on_launch_new(|i| defer(move |a| a.dock_action(i as usize, true)));
+        k.on_open_launcher(|| defer(|a| a.toggle_drawer_at(TAB_LAUNCHER)));
 
         let d = &self.drawer;
         d.on_query_edited(|q| defer(move |a| a.filter(&q)));
@@ -235,7 +271,160 @@ impl App {
             ServiceEvent::ConfigReloaded(cfg) => self.apply_config(*cfg),
             ServiceEvent::ConfigError(e) => self.drawer.set_status(format!("Config error: {e}").into()),
             ServiceEvent::Hotkey(HotkeyAction::ToggleDrawer) => self.toggle_drawer_at(TAB_LAUNCHER),
+            ServiceEvent::Dock(items) => self.apply_dock(items),
+            ServiceEvent::Fullscreen(fs) => self.apply_fullscreen(fs),
         }
+    }
+
+    // ---- dock ------------------------------------------------------------------------
+
+    fn apply_dock(&mut self, items: Vec<DockItem>) {
+        let count_changed = items.len() != self.dock_keys.len();
+        self.dock_keys = items.iter().map(|i| i.key.clone()).collect();
+        let icons = &mut self.dock_icons;
+        let rows: Vec<DockEntry> = items
+            .iter()
+            .map(|it| {
+                let icon = it.icon.as_ref().map(|a| {
+                    let id = Arc::as_ptr(a) as usize;
+                    match icons.get(&it.key) {
+                        Some((cached, img)) if *cached == id => img.clone(),
+                        _ => {
+                            let img = to_image(a);
+                            icons.insert(it.key.clone(), (id, img.clone()));
+                            img
+                        }
+                    }
+                });
+                DockEntry {
+                    name: it.name.as_str().into(),
+                    has_icon: icon.is_some(),
+                    icon: icon.unwrap_or_default(),
+                    running: it.windows > 0,
+                    focused: it.focused,
+                    pinned: it.pinned,
+                }
+            })
+            .collect();
+        self.dock_icons.retain(|k, _| self.dock_keys.contains(k));
+        // Update rows in place where possible so per-row animations keep their state.
+        if self.dock_model.row_count() == rows.len() {
+            for (i, r) in rows.into_iter().enumerate() {
+                if self.dock_model.row_data(i).as_ref() != Some(&r) {
+                    self.dock_model.set_row_data(i, r);
+                }
+            }
+        } else {
+            self.dock_model.set_vec(rows);
+        }
+        if count_changed {
+            self.place_dock();
+        }
+    }
+
+    fn dock_action(&mut self, index: usize, new_instance: bool) {
+        let Some(key) = self.dock_keys.get(index).cloned() else { return };
+        if self.drawer_open {
+            self.close_drawer();
+        }
+        if new_instance { self.services.dock_launch(key) } else { self.services.dock_click(key) }
+    }
+
+    /// Games and fullscreen video get the whole screen: bar hides, dock slides away.
+    fn apply_fullscreen(&mut self, fs: bool) {
+        self.fullscreen = fs;
+        self.dock.set_away(fs);
+        if self.cfg.bar.enabled {
+            if fs {
+                let _ = self.bar.hide();
+            } else {
+                let _ = self.bar.show();
+            }
+        }
+    }
+
+    fn apply_dock_config(&mut self) {
+        let d = &self.cfg.dock;
+        if !d.enabled {
+            if let Ok(h) = win::hwnd_of(&self.dock.window().window_handle()) {
+                appbar::release(h);
+            }
+            let _ = self.dock.hide();
+            return;
+        }
+        self.dock.set_icon_size(d.icon_size.clamp(16, 128) as f32);
+        self.place_dock();
+        if let Err(e) = self.dock.show() {
+            log::error!("show dock: {e}");
+            return;
+        }
+        if self.dock_styled {
+            self.reserve_dock();
+        } else {
+            style_when_ready(Surface::Dock, 0);
+        }
+    }
+
+    /// Logical sizes the dock needs: (pill height, window width, window height).
+    fn dock_metrics(&self) -> (f32, f32, f32) {
+        let icon = self.cfg.dock.icon_size.clamp(16, 128) as f32;
+        let n = self.dock_keys.len() as f32 + 1.0; // + launcher button
+        let pill_h = icon + 20.0;
+        // padding + icons + spacing + separator + room for the magnified neighbours.
+        let w = 20.0 + n * icon + n * 6.0 + 1.0 + 30.0 + 24.0;
+        (pill_h, w.max(120.0), pill_h + 16.0)
+    }
+
+    fn place_dock(&self) {
+        if !self.cfg.dock.enabled {
+            return;
+        }
+        let m = monitor::primary_monitor();
+        let s = m.scale;
+        let (_, w, h) = self.dock_metrics();
+        let (w, h) = ((w * s).round() as i32, (h * s).round() as i32);
+        let margin = (self.cfg.bar.margin as f32 * s).round() as i32;
+        self.dock.window().set_size(PhysicalSize::new(w as u32, h as u32));
+        self.dock
+            .window()
+            .set_position(PhysicalPosition::new(m.full.x + (m.full.w - w) / 2, m.full.y + m.full.h - h - margin));
+    }
+
+    fn reserve_dock(&self) {
+        let Ok(hwnd) = win::hwnd_of(&self.dock.window().window_handle()) else { return };
+        if self.cfg.dock.enabled && self.cfg.dock.reserve_space {
+            let m = monitor::primary_monitor();
+            let (pill_h, _, _) = self.dock_metrics();
+            let margin = self.cfg.bar.margin as f32;
+            let thickness = ((pill_h + margin * 1.5) * m.scale).round() as i32;
+            appbar::reserve(hwnd, Edge::Bottom, m.full, thickness);
+        } else {
+            appbar::release(hwnd);
+        }
+        reposition_soon();
+    }
+
+    fn reserve_bar(&self) {
+        let Ok(hwnd) = win::hwnd_of(&self.bar.window().window_handle()) else { return };
+        let b = &self.cfg.bar;
+        if b.enabled && b.reserve_space {
+            let m = monitor::primary_monitor();
+            let thickness = ((b.height as f32 + b.margin as f32 * 1.5) * m.scale).round() as i32;
+            appbar::reserve(hwnd, Edge::Top, m.full, thickness);
+        } else {
+            appbar::release(hwnd);
+        }
+        reposition_soon();
+    }
+
+    fn place_bar(&self) {
+        let b = &self.cfg.bar;
+        let m = monitor::primary_monitor();
+        let margin = (b.margin as f32 * m.scale).round() as i32;
+        let h = (b.height as f32 * m.scale).round() as u32;
+        let w = (m.full.w - 2 * margin).max(200) as u32;
+        self.bar.window().set_size(PhysicalSize::new(w, h));
+        self.bar.window().set_position(PhysicalPosition::new(m.full.x + margin, m.full.y + margin));
     }
 
     // ---- theme & config --------------------------------------------------------------
@@ -243,6 +432,7 @@ impl App {
     fn apply_theme(&self) {
         set_theme(&self.bar.global::<Theme>(), &self.theme, &self.cfg.appearance);
         set_theme(&self.drawer.global::<Theme>(), &self.theme, &self.cfg.appearance);
+        set_theme(&self.dock.global::<Theme>(), &self.theme, &self.cfg.appearance);
         let t = &self.theme;
         self.swatches.set_vec(
             [t.primary, t.secondary, t.tertiary, t.primary_container, t.surface_container_high, t.on_surface]
@@ -264,6 +454,7 @@ impl App {
         self.filter(&self.drawer.get_query());
         self.apply_theme();
         self.apply_bar_config();
+        self.apply_dock_config();
         self.restyle_windows();
         self.update_visualizer();
     }
@@ -367,20 +558,22 @@ impl App {
         self.bar.set_show_meter(self.cfg.visualizer.enabled && self.cfg.visualizer.bar_meter);
         SHOW_SECONDS.with(|s| s.set(b.show_seconds));
         if !b.enabled {
+            self.reserve_bar();
             let _ = self.bar.hide();
             return;
         }
-        let m = monitor::primary_monitor();
-        let margin = (b.margin as f32 * m.scale).round() as i32;
-        let h = (b.height as f32 * m.scale).round() as u32;
-        let w = (m.work.w - 2 * margin).max(200) as u32;
-        self.bar.window().set_size(PhysicalSize::new(w, h));
-        self.bar.window().set_position(PhysicalPosition::new(m.work.x + margin, m.work.y + margin));
+        // Positioned against the full monitor: the work area shrinks once we reserve space.
+        self.place_bar();
+        if self.fullscreen {
+            return;
+        }
         if let Err(e) = self.bar.show() {
             log::error!("show bar: {e}");
             return;
         }
-        if !self.bar_styled {
+        if self.bar_styled {
+            self.reserve_bar();
+        } else {
             style_when_ready(Surface::Bar, 0);
         }
     }
@@ -392,12 +585,12 @@ impl App {
         let h = (self.cfg.drawer.height as f32 * s).round() as i32;
         let margin = (self.cfg.bar.margin as f32 * s).round() as i32;
         let top = if self.cfg.bar.enabled {
-            m.work.y + 2 * margin + (self.cfg.bar.height as f32 * s).round() as i32
+            m.full.y + 2 * margin + (self.cfg.bar.height as f32 * s).round() as i32
         } else {
-            m.work.y + margin
+            m.full.y + margin
         };
         self.drawer.window().set_size(PhysicalSize::new(w.max(300) as u32, h.max(300) as u32));
-        self.drawer.window().set_position(PhysicalPosition::new(m.work.x + (m.work.w - w) / 2, top));
+        self.drawer.window().set_position(PhysicalPosition::new(m.full.x + (m.full.w - w) / 2, top));
     }
 
     fn overlay_style(&self, backdrop: Backdrop, click_through: bool, no_activate: bool) -> win::OverlayStyle {
@@ -441,9 +634,25 @@ impl App {
         true
     }
 
+    fn style_dock(&self) -> bool {
+        let handle = self.dock.window().window_handle();
+        if win::hwnd_of(&handle).is_err() {
+            return false;
+        }
+        // No-activate: clicking the dock must not steal focus from the app it acts on.
+        let style = win::OverlayStyle { round_corners: false, ..self.overlay_style(Backdrop::None, false, true) };
+        if let Err(e) = win::apply_overlay_style(&handle, &style) {
+            log::warn!("dock styling failed: {e:#}");
+        }
+        true
+    }
+
     fn restyle_windows(&self) {
         if self.bar_styled && self.cfg.bar.enabled {
             self.style_bar();
+        }
+        if self.dock_styled && self.cfg.dock.enabled {
+            self.style_dock();
         }
         if self.drawer_styled {
             self.style_drawer();
@@ -569,6 +778,7 @@ impl App {
             Builtin::Quit => {
                 let _ = self.bar.hide();
                 let _ = self.drawer.hide();
+                let _ = self.dock.hide();
                 let _ = slint::quit_event_loop();
             }
         }
@@ -592,10 +802,30 @@ fn color(x: Rgb) -> Color {
     Color::from_rgb_u8(x.r, x.g, x.b)
 }
 
+/// Windows nudges topmost windows into the work area when it shrinks, which would push
+/// the bar and dock into the very space they just reserved. Put them back afterwards.
+fn reposition_soon() {
+    for ms in [50, 400] {
+        Timer::single_shot(Duration::from_millis(ms), || {
+            with_app(|a| {
+                if a.cfg.bar.enabled {
+                    a.place_bar();
+                }
+                a.place_dock();
+            })
+        });
+    }
+}
+
+fn to_image(a: &ArtImage) -> Image {
+    Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&a.rgba, a.width, a.height))
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Surface {
     Bar,
     Drawer,
+    Dock,
 }
 
 /// Slint (on winit 0.30) creates native windows lazily inside the event loop, so the HWND
@@ -612,6 +842,8 @@ fn style_when_ready(surface: Surface, attempt: u32) {
                     return;
                 }
                 Surface::Drawer => a.style_drawer(),
+                Surface::Dock if a.dock_styled => return,
+                Surface::Dock => a.style_dock(),
             };
             if !done {
                 if attempt < 120 {
@@ -627,6 +859,13 @@ fn style_when_ready(surface: Surface, attempt: u32) {
                     // Re-show so the taskbar notices WS_EX_TOOLWINDOW and drops the button.
                     let _ = a.bar.hide();
                     let _ = a.bar.show();
+                    a.reserve_bar();
+                }
+                Surface::Dock => {
+                    a.dock_styled = true;
+                    let _ = a.dock.hide();
+                    let _ = a.dock.show();
+                    a.reserve_dock();
                 }
                 Surface::Drawer => {
                     a.drawer_styled = true;

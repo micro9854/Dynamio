@@ -1,9 +1,13 @@
 //! Every `unsafe` Win32 call in Dynamio lives in this crate behind a safe API.
 #![cfg(windows)]
 
+pub mod appbar;
+pub mod apps;
 pub mod audio;
 pub mod desktops;
 pub mod hotkey;
+pub mod icons;
+pub mod taskbar;
 pub mod loopback;
 pub mod media;
 pub mod monitor;
