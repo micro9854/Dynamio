@@ -32,6 +32,21 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for design, crate layout and mi
     transport controls and a mirrored spectrum visualizer of whatever is playing.
   * **System**: radial CPU/RAM/volume gauges, palette swatches, volume slider and quick actions.
 
+## Install
+
+Download `Dynamio-Setup-<version>.exe` from the
+[Releases](../../releases) page and run it. It installs for your user only (no admin prompt) into
+`%LOCALAPPDATA%\Programs\Dynamio`, can start Dynamio when you sign in, and its uninstaller quits
+Dynamio cleanly so the Windows taskbar comes back. A portable zip is attached too.
+
+To build the installer yourself (needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\build.ps1        # -> target\installer\
+```
+
+Publishing: push a tag like `v0.2.0` and the Release workflow builds and attaches the installer.
+
 ## Run
 
 ```powershell

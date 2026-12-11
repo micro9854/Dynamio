@@ -39,6 +39,11 @@ pub fn on_win_tap() {
 }
 
 /// Runs `f` against the app if it's installed and not already borrowed.
+/// Quits cleanly (main's teardown then restores the taskbar and screen space).
+pub fn quit() {
+    with_app(|a| a.quit());
+}
+
 fn with_app(f: impl FnOnce(&mut App)) {
     APP.with(|cell| match cell.try_borrow_mut() {
         Ok(mut guard) => {
@@ -270,6 +275,13 @@ impl App {
             }
         });
         APP.with(|cell| cell.borrow_mut().take());
+    }
+
+    fn quit(&self) {
+        let _ = self.bar.hide();
+        let _ = self.drawer.hide();
+        let _ = self.dock.hide();
+        let _ = slint::quit_event_loop();
     }
 
     fn wire_callbacks(&self) {
@@ -1867,12 +1879,7 @@ impl App {
                 // Opened after the dashboard's close animation has started.
                 Timer::single_shot(Duration::from_millis(120), || with_app(|a| a.open_wallpapers()));
             }
-            Builtin::Quit => {
-                let _ = self.bar.hide();
-                let _ = self.drawer.hide();
-                let _ = self.dock.hide();
-                let _ = slint::quit_event_loop();
-            }
+            Builtin::Quit => self.quit(),
         }
     }
 }

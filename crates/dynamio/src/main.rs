@@ -11,6 +11,25 @@ slint::include_modules!();
 fn main() -> anyhow::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
+    // Used by the installer: quit the running copy cleanly (gives the taskbar back), or put the
+    // taskbar back after a copy that could not be asked nicely.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--quit") {
+        let gone = dynamio_win::instance::request_quit(std::time::Duration::from_secs(10));
+        std::process::exit(if gone { 0 } else { 1 });
+    }
+    if args.iter().any(|a| a == "--restore-taskbar") {
+        if let Some(dir) = config_file::resolve_path().parent() {
+            dynamio_win::taskbar::init(&dir.join(".taskbar-hidden"));
+        }
+        dynamio_win::taskbar::restore_if_needed();
+        return Ok(());
+    }
+    let Some(_instance) = dynamio_win::instance::claim() else {
+        log::info!("Dynamio is already running");
+        return Ok(());
+    };
+
     let cfg_path = config_file::resolve_path();
     let cfg = config_file::load_or_create(&cfg_path);
     log::info!("config: {}", cfg_path.display());
@@ -32,6 +51,9 @@ fn main() -> anyhow::Result<()> {
     }));
 
     app::App::install(cfg, cfg_path, bar, drawer, dock, walls, menu, transition)?;
+    dynamio_win::instance::on_quit_request(|| {
+        let _ = slint::invoke_from_event_loop(app::quit);
+    });
     // The hook is called on this (UI) thread's message loop. winit registers raw keyboard
     // input once the loop is running, which silences the hook, so undo that shortly after.
     dynamio_win::winkey::start(app::on_win_tap);

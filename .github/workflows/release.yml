@@ -1,0 +1,61 @@
+# Push a version tag to publish a release:
+#   git tag v0.1.0
+#   git push origin v0.1.0
+# Builds on Windows, runs the tests, builds the installer and portable zip with
+# packaging/build.ps1, and attaches them (plus SHA256 sums) to a GitHub release for the tag.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build (no release is published from a manual run)"
+        required: true
+        default: "0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Version
+        id: version
+        shell: pwsh
+        run: |
+          $v = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}".TrimStart('v') } else { "${{ inputs.version }}" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Build installer
+        shell: pwsh
+        run: ./packaging/build.ps1 -Version ${{ steps.version.outputs.version }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dynamio-${{ steps.version.outputs.version }}
+          path: target/installer/*${{ steps.version.outputs.version }}*
+
+      - name: Publish release
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "${{ steps.version.outputs.version }}"
+          gh release create "${{ github.ref_name }}" (Get-ChildItem "target/installer/*$v*").FullName `
+            --title "Dynamio $v" --generate-notes

@@ -8,6 +8,7 @@ pub mod audio;
 pub mod desktops;
 pub mod hotkey;
 pub mod icons;
+pub mod instance;
 pub mod display;
 pub mod taskbar;
 pub mod tray;
