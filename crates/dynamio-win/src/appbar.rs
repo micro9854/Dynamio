@@ -27,20 +27,23 @@ fn data(hwnd: HWND) -> APPBARDATA {
 /// Returns the reserved rectangle. Safe to call again to change the thickness.
 pub fn reserve(hwnd: HWND, edge: Edge, monitor: Rect, thickness: i32) -> Rect {
     let mut abd = data(hwnd);
+    let _aside = crate::tray::StepAside::new();
     unsafe {
         // ABM_NEW fails harmlessly if already registered.
-        SHAppBarMessage(ABM_NEW, &mut abd);
+        let new = SHAppBarMessage(ABM_NEW, &mut abd);
         abd.uEdge = match edge {
             Edge::Top => ABE_TOP,
             Edge::Bottom => ABE_BOTTOM,
         };
         abd.rc = RECT { left: monitor.x, top: monitor.y, right: monitor.x + monitor.w, bottom: monitor.y + monitor.h };
-        SHAppBarMessage(ABM_QUERYPOS, &mut abd);
+        let q = SHAppBarMessage(ABM_QUERYPOS, &mut abd);
+        log::debug!("appbar {edge:?}: new={new} query={q} rc={:?}", (abd.rc.left, abd.rc.top, abd.rc.right, abd.rc.bottom));
         match edge {
             Edge::Top => abd.rc.bottom = abd.rc.top + thickness,
             Edge::Bottom => abd.rc.top = abd.rc.bottom - thickness,
         }
-        SHAppBarMessage(ABM_SETPOS, &mut abd);
+        let s = SHAppBarMessage(ABM_SETPOS, &mut abd);
+        log::debug!("appbar {edge:?}: setpos={s} rc={:?}", (abd.rc.left, abd.rc.top, abd.rc.right, abd.rc.bottom));
     }
     let r = abd.rc;
     Rect { x: r.left, y: r.top, w: r.right - r.left, h: r.bottom - r.top }
@@ -49,6 +52,7 @@ pub fn reserve(hwnd: HWND, edge: Edge, monitor: Rect, thickness: i32) -> Rect {
 /// Gives the reserved space back.
 pub fn release(hwnd: HWND) {
     let mut abd = data(hwnd);
+    let _aside = crate::tray::StepAside::new();
     unsafe {
         SHAppBarMessage(ABM_REMOVE, &mut abd);
     }

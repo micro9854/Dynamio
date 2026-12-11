@@ -40,6 +40,7 @@ fn abd(hwnd: HWND) -> APPBARDATA {
 fn get_state() -> u32 {
     let Some(&tray) = taskbars().first() else { return 0 };
     let mut d = abd(tray);
+    let _aside = crate::tray::StepAside::new();
     unsafe { SHAppBarMessage(ABM_GETSTATE, &mut d) as u32 }
 }
 
@@ -47,6 +48,7 @@ fn set_state(state: u32) {
     let Some(&tray) = taskbars().first() else { return };
     let mut d = abd(tray);
     d.lParam = LPARAM(state as isize);
+    let _aside = crate::tray::StepAside::new();
     unsafe {
         SHAppBarMessage(ABM_SETSTATE, &mut d);
     }

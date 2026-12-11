@@ -8,6 +8,7 @@
 
 use dynamio_core::{ArtImage, TrayIcon};
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use windows::core::{w, BOOL};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -17,7 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, CopyIcon, CreateWindowExW, DefWindowProcW, DestroyIcon, DispatchMessageW, EnumWindows,
     GetClassNameW, GetMessageW, GetWindowThreadProcessId, IsWindow, PostMessageW, RegisterClassW,
     RegisterWindowMessageW, SendMessageTimeoutW, SetTimer, SetWindowPos, TranslateMessage, HICON, HWND_BROADCAST,
-    HWND_TOPMOST, MSG, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WINDOW_EX_STYLE, WM_CONTEXTMENU,
+    HWND_BOTTOM, HWND_TOPMOST, MSG, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WINDOW_EX_STYLE, WM_CONTEXTMENU,
     WM_COPYDATA, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_RBUTTONDOWN,
     WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
@@ -76,6 +77,43 @@ struct State {
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 static STARTED: OnceLock<()> = OnceLock::new();
+/// Our `Shell_TrayWnd` window (0 until it exists).
+static HOST: AtomicIsize = AtomicIsize::new(0);
+/// True while we are out of `FindWindow`'s way (see [`StepAside`]).
+static ASIDE: AtomicBool = AtomicBool::new(false);
+
+/// While alive, our tray window sits at the bottom of the z-order so `FindWindow` (and so
+/// `SHAppBarMessage`) reaches Explorer's real tray directly. Explorer accepts an app bar
+/// registered through our forwarding, but then doesn't reserve its space.
+pub struct StepAside(HWND);
+
+impl StepAside {
+    pub fn new() -> Self {
+        let h = HWND(HOST.load(Ordering::SeqCst) as *mut c_void);
+        if !h.is_invalid() {
+            ASIDE.store(true, Ordering::SeqCst);
+            unsafe {
+                let _ = SetWindowPos(h, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
+        Self(h)
+    }
+}
+
+impl Default for StepAside {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for StepAside {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            raise(self.0);
+            ASIDE.store(false, Ordering::SeqCst);
+        }
+    }
+}
 
 /// Starts the tray host thread. `on_change` gets the visible icons whenever they change.
 pub fn start(on_change: impl Fn(Vec<TrayIcon>) + Send + 'static) {
@@ -141,6 +179,7 @@ unsafe fn run() {
             }
         };
         raise(hwnd);
+        HOST.store(hwnd.0 as isize, Ordering::SeqCst);
         // Ask every app to re-add its icons (they now land here first).
         let msg = RegisterWindowMessageW(w!("TaskbarCreated"));
         let _ = PostMessageW(Some(HWND_BROADCAST), msg, WPARAM(0), LPARAM(0));
@@ -182,7 +221,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 LRESULT(result as isize)
             }
             WM_TIMER => {
-                raise(hwnd);
+                if !ASIDE.load(Ordering::SeqCst) {
+                    raise(hwnd);
+                }
                 prune();
                 LRESULT(0)
             }
