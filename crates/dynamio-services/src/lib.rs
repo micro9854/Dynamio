@@ -1,0 +1,90 @@
+//! Background services. Each runs on its own thread, accepts commands over an `mpsc`
+//! channel, and reports through a [`Sink`]. Nothing here knows about the UI toolkit.
+
+pub mod config_watch;
+pub mod palette;
+pub mod telemetry;
+
+use dynamio_core::{config::Config, hotkey::Hotkey, HotkeyAction, ServiceEvent, Sink};
+use dynamio_win::hotkey::HotkeyThread;
+use std::path::PathBuf;
+use std::sync::mpsc::Sender;
+
+pub struct Services {
+    palette: Sender<palette::Cmd>,
+    telemetry: Sender<telemetry::Cmd>,
+    config: Sender<config_watch::Cmd>,
+    hotkeys: Option<HotkeyThread>,
+    hotkey_spec: String,
+    sink: Sink,
+}
+
+impl Services {
+    pub fn start(cfg: &Config, cfg_path: PathBuf, sink: Sink) -> Self {
+        let export = scheme_export_path(cfg, &cfg_path);
+        let mut s = Self {
+            palette: palette::spawn(palette::Settings::from_config(cfg, export), sink.clone()),
+            telemetry: telemetry::spawn(cfg.telemetry.interval_ms, sink.clone()),
+            config: config_watch::spawn(cfg_path, sink.clone()),
+            hotkeys: None,
+            hotkey_spec: String::new(),
+            sink,
+        };
+        s.rebind_hotkeys(&cfg.general.hotkey);
+        s
+    }
+
+    /// Applies a reloaded config to every service.
+    pub fn reconfigure(&mut self, cfg: &Config, cfg_path: &std::path::Path) {
+        let export = scheme_export_path(cfg, cfg_path);
+        let _ = self.palette.send(palette::Cmd::Reconfigure(palette::Settings::from_config(cfg, export)));
+        let _ = self.telemetry.send(telemetry::Cmd::Interval(cfg.telemetry.interval_ms));
+        if cfg.general.hotkey != self.hotkey_spec {
+            self.rebind_hotkeys(&cfg.general.hotkey);
+        }
+    }
+
+    pub fn set_volume(&self, v: f32) {
+        let _ = self.telemetry.send(telemetry::Cmd::SetVolume(v));
+    }
+
+    pub fn toggle_mute(&self) {
+        let _ = self.telemetry.send(telemetry::Cmd::ToggleMute);
+    }
+
+    pub fn refresh_palette(&self) {
+        let _ = self.palette.send(palette::Cmd::Refresh);
+    }
+
+    pub fn reload_config(&self) {
+        let _ = self.config.send(config_watch::Cmd::ForceReload);
+    }
+
+    fn rebind_hotkeys(&mut self, spec: &str) {
+        self.hotkeys = None; // unregister old bindings first
+        self.hotkey_spec = spec.to_string();
+        match spec.parse::<Hotkey>() {
+            Ok(hk) => {
+                let sink = self.sink.clone();
+                self.hotkeys = Some(HotkeyThread::spawn(vec![(HotkeyAction::ToggleDrawer.id(), hk)], move |id| {
+                    if let Some(a) = HotkeyAction::from_id(id) {
+                        sink(ServiceEvent::Hotkey(a));
+                    }
+                }));
+            }
+            Err(e) => log::warn!("{e}"),
+        }
+    }
+}
+
+impl Drop for Services {
+    fn drop(&mut self) {
+        let _ = self.palette.send(palette::Cmd::Shutdown);
+        let _ = self.telemetry.send(telemetry::Cmd::Shutdown);
+        let _ = self.config.send(config_watch::Cmd::Shutdown);
+    }
+}
+
+fn scheme_export_path(cfg: &Config, cfg_path: &std::path::Path) -> Option<PathBuf> {
+    cfg.palette.export_scheme.then(|| cfg_path.with_file_name("scheme.json"))
+}

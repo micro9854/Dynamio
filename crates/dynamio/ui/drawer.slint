@@ -1,0 +1,221 @@
+import { Theme, Motion } from "theme.slint";
+import { Glyph, StatPill, Slider, IconButton } from "components.slint";
+
+export struct AppEntry {
+    name: string,
+    subtitle: string,
+    glyph: string,
+}
+
+// The drawer window is a fixed-size transparent canvas; the visible panel morphs
+// inside it from a small pill under the bar into a full sheet.
+export component DrawerWindow inherits Window {
+    title: "Dynamio Drawer";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    default-font-family: Theme.font;
+
+    in-out property <bool> open: false;
+    in-out property <string> query;
+    in property <[AppEntry]> apps;
+    in property <int> selected: 0;
+    in property <float> cpu: 0;
+    in property <float> mem: 0;
+    in property <string> mem-label;
+    in property <float> volume: 0;
+    in property <bool> muted: false;
+    in property <string> status; // e.g. config errors
+
+    callback query-edited(string);
+    callback move-selection(int);
+    callback launch(int);
+    callback submit();
+    callback close-requested();
+    callback set-volume(float);
+    callback toggle-mute();
+
+    public function focus-query() {
+        input.focus();
+    }
+
+    property <length> row-h: 46px;
+    property <length> row-gap: 4px;
+
+    panel := Rectangle {
+        // 0 = collapsed pill, 1 = open sheet. Animating one scalar drives the whole morph.
+        property <float> t: root.open ? 1 : 0;
+        animate t { duration: Motion.normal; easing: cubic-bezier(0.05, 0.7, 0.1, 1.0); }
+
+        width: root.width * (0.35 + 0.65 * self.t);
+        height: max(44px, root.height * self.t);
+        x: (root.width - self.width) / 2;
+        y: 0;
+        border-radius: Theme.radius + (1 - self.t) * 22px;
+        background: Theme.surface.with-alpha(min(1, Theme.surface-opacity + 0.1));
+        border-width: 1px;
+        border-color: Theme.outline-variant.with-alpha(0.5);
+        opacity: min(1, self.t * 2.5);
+        clip: true;
+        animate background { duration: Motion.colour; }
+
+        keys := FocusScope {
+            capture-key-pressed(event) => {
+                if (event.text == Key.Escape) { root.close-requested(); return accept; }
+                if (event.text == Key.UpArrow) { root.move-selection(-1); return accept; }
+                if (event.text == Key.DownArrow) { root.move-selection(1); return accept; }
+                if (event.text == Key.Tab) { root.move-selection(1); return accept; }
+                reject
+            }
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+                opacity: root.open ? 1 : 0;
+                animate opacity { duration: 200ms; delay: root.open ? 90ms : 0ms; }
+
+                // Search field.
+                Rectangle {
+                    height: 46px;
+                    border-radius: self.height / 2;
+                    background: Theme.surface-container-high;
+                    border-width: input.has-focus ? 2px : 0px;
+                    border-color: Theme.primary;
+                    animate border-width { duration: Motion.fast; }
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 12px;
+                        Glyph { text: "\u{E721}"; width: 16px; }
+                        Rectangle {
+                            input := TextInput {
+                                width: 100%;
+                                height: 100%;
+                                vertical-alignment: center;
+                                font-size: 15px;
+                                color: Theme.on-surface;
+                                selection-background-color: Theme.primary-container;
+                                selection-foreground-color: Theme.on-primary-container;
+                                text <=> root.query;
+                                edited => { root.query-edited(self.text); }
+                                accepted => { root.submit(); }
+                            }
+                            Text {
+                                visible: root.query == "";
+                                x: 0;
+                                width: 100%;
+                                height: 100%;
+                                vertical-alignment: center;
+                                text: "Search apps and actions…";
+                                font-size: 15px;
+                                color: Theme.on-surface-variant;
+                            }
+                        }
+                    }
+                }
+
+                // Results with a highlight that slides between rows.
+                Rectangle {
+                    vertical-stretch: 1;
+                    clip: true;
+                    Rectangle {
+                        visible: root.apps.length > 0;
+                        y: root.selected * (root.row-h + root.row-gap);
+                        height: root.row-h;
+                        border-radius: 14px;
+                        background: Theme.primary-container;
+                        animate y { duration: 220ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+                        animate background { duration: Motion.colour; }
+                    }
+                    for entry[i] in root.apps: Rectangle {
+                        y: i * (root.row-h + root.row-gap);
+                        height: root.row-h;
+                        border-radius: 14px;
+                        background: i != root.selected && ta.has-hover ? Theme.surface-container-high : transparent;
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            spacing: 14px;
+                            Glyph {
+                                width: 20px;
+                                font-size: 17px;
+                                text: entry.glyph;
+                                color: i == root.selected ? Theme.on-primary-container : Theme.primary;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Text {
+                                    text: entry.name;
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                    color: i == root.selected ? Theme.on-primary-container : Theme.on-surface;
+                                }
+                                Text {
+                                    text: entry.subtitle;
+                                    font-size: 11px;
+                                    overflow: elide;
+                                    color: i == root.selected ? Theme.on-primary-container : Theme.on-surface-variant;
+                                }
+                            }
+                        }
+                        ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.launch(i); }
+                        }
+                    }
+                    if root.apps.length == 0: Text {
+                        y: 12px;
+                        width: 100%;
+                        horizontal-alignment: center;
+                        text: "No matches";
+                        color: Theme.on-surface-variant;
+                    }
+                }
+
+                // Quick settings.
+                Rectangle {
+                    height: 52px;
+                    border-radius: 18px;
+                    background: Theme.surface-container;
+                    animate background { duration: Motion.colour; }
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 14px;
+                        spacing: 10px;
+                        alignment: stretch;
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            glyph: root.muted ? "\u{E74F}" : "\u{E767}";
+                            active: !root.muted;
+                            clicked => { root.toggle-mute(); }
+                        }
+                        Slider {
+                            horizontal-stretch: 1;
+                            y: (parent.height - self.height) / 2;
+                            value: root.volume;
+                            changed(v) => { root.set-volume(v); }
+                        }
+                        Text {
+                            width: 40px;
+                            vertical-alignment: center;
+                            horizontal-alignment: right;
+                            text: round(root.volume * 100) + "%";
+                            color: Theme.on-surface-variant;
+                            font-size: 12px;
+                        }
+                        StatPill { y: (parent.height - self.height) / 2; glyph: "\u{E9D9}"; label: "CPU " + round(root.cpu * 100) + "%"; value: root.cpu; }
+                        StatPill { y: (parent.height - self.height) / 2; glyph: "\u{E964}"; label: root.mem-label; value: root.mem; }
+                    }
+                }
+
+                if root.status != "": Text {
+                    text: root.status;
+                    color: Theme.error;
+                    font-size: 11px;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}

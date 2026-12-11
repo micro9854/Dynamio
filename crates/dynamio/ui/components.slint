@@ -1,0 +1,126 @@
+import { Theme, Motion } from "theme.slint";
+
+// A Segoe Fluent Icons glyph.
+export component Glyph inherits Text {
+    font-family: Theme.icon-font;
+    font-size: 14px;
+    vertical-alignment: center;
+    horizontal-alignment: center;
+    color: Theme.primary;
+    animate color { duration: Motion.colour; }
+}
+
+// Rounded chip with an icon, a label and a thin usage bar.
+export component StatPill inherits Rectangle {
+    in property <string> glyph;
+    in property <string> label;
+    in property <float> value: 0; // 0..1
+
+    height: 28px;
+    border-radius: self.height / 2;
+    background: Theme.surface-container-high;
+    animate background { duration: Motion.colour; }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 7px;
+        Glyph { text: root.glyph; font-size: 13px; }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            min-width: 46px;
+            Text {
+                text: root.label;
+                color: Theme.on-surface;
+                font-size: 11px;
+                font-weight: 600;
+                animate color { duration: Motion.colour; }
+            }
+            Rectangle {
+                height: 3px;
+                border-radius: 1.5px;
+                background: Theme.outline-variant;
+                Rectangle {
+                    x: 0;
+                    height: parent.height;
+                    width: parent.width * max(0, min(1, root.value));
+                    border-radius: parent.border-radius;
+                    background: root.value > 0.85 ? Theme.error : Theme.primary;
+                    animate width { duration: 600ms; easing: ease-out; }
+                    animate background { duration: Motion.colour; }
+                }
+            }
+        }
+    }
+}
+
+// Circular icon button with a hover state layer.
+export component IconButton inherits Rectangle {
+    in property <string> glyph;
+    in property <bool> active: false;
+    callback clicked();
+
+    width: 32px;
+    height: 32px;
+    border-radius: self.height / 2;
+    background: root.active ? Theme.primary : (ta.has-hover ? Theme.surface-container-high : transparent);
+    animate background { duration: Motion.fast; }
+
+    Glyph {
+        text: root.glyph;
+        color: root.active ? Theme.on-primary : Theme.on-surface;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Minimal themed slider (0..1).
+export component Slider inherits Rectangle {
+    in-out property <float> value: 0;
+    callback changed(float);
+
+    height: 24px;
+    min-width: 80px;
+
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.surface-container-high;
+    }
+    Rectangle {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        height: 6px;
+        width: max(6px, parent.width * root.value);
+        border-radius: 3px;
+        background: Theme.primary;
+        animate width { duration: ta.pressed ? 0ms : Motion.fast; }
+    }
+    Rectangle {
+        width: ta.pressed ? 18px : 14px;
+        height: self.width;
+        border-radius: self.width / 2;
+        x: (parent.width - self.width) * root.value;
+        y: (parent.height - self.height) / 2;
+        background: Theme.primary;
+        animate width { duration: Motion.fast; }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { root.set-from(self.mouse-x); }
+        }
+        moved => {
+            if (self.pressed) { root.set-from(self.mouse-x); }
+        }
+    }
+
+    function set-from(x: length) {
+        root.value = max(0, min(1, x / root.width));
+        root.changed(root.value);
+    }
+}

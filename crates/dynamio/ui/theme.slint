@@ -1,0 +1,32 @@
+// Design tokens. Values are overwritten at runtime from the wallpaper palette;
+// these defaults are only what you see for the first frame.
+export global Theme {
+    in-out property <bool> dark: true;
+    in-out property <color> surface: #141318;
+    in-out property <color> surface-container: #201f25;
+    in-out property <color> surface-container-high: #2b292f;
+    in-out property <color> on-surface: #e6e1e9;
+    in-out property <color> on-surface-variant: #cac4cf;
+    in-out property <color> primary: #cfbcff;
+    in-out property <color> on-primary: #381e72;
+    in-out property <color> primary-container: #4f378a;
+    in-out property <color> on-primary-container: #e9ddff;
+    in-out property <color> secondary: #cbc2db;
+    in-out property <color> secondary-container: #4a4458;
+    in-out property <color> tertiary: #efb8c8;
+    in-out property <color> outline: #948f99;
+    in-out property <color> outline-variant: #49454e;
+    in-out property <color> error: #ffb4ab;
+
+    in-out property <float> surface-opacity: 0.78;
+    in-out property <length> radius: 14px;
+    in-out property <string> font: "Segoe UI Variable Text";
+    in-out property <string> icon-font: "Segoe Fluent Icons";
+}
+
+// Shared motion curves (Material 3 "emphasized" family).
+export global Motion {
+    out property <duration> fast: 160ms;
+    out property <duration> normal: 320ms;
+    out property <duration> colour: 600ms;
+}

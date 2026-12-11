@@ -1,0 +1,25 @@
+//! Every `unsafe` Win32 call in Dynamio lives in this crate behind a safe API.
+#![cfg(windows)]
+
+pub mod audio;
+pub mod hotkey;
+pub mod monitor;
+pub mod shell;
+pub mod stats;
+pub mod system_theme;
+pub mod time;
+pub mod wallpaper;
+pub mod window;
+
+/// Initialises COM for the current thread (multi-threaded apartment). Safe to call repeatedly.
+pub fn com_init_mta() {
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+    // S_FALSE / RPC_E_CHANGED_MODE are fine: COM is usable either way.
+    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+}
+
+/// Initialises COM for the current thread (single-threaded apartment), as the Shell prefers.
+pub fn com_init_sta() {
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
+    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+}

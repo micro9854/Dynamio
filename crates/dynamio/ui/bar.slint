@@ -1,0 +1,103 @@
+import { Theme, Motion } from "theme.slint";
+import { Glyph, StatPill, IconButton } from "components.slint";
+
+export component BarWindow inherits Window {
+    title: "Dynamio Bar";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    default-font-family: Theme.font;
+
+    in property <string> clock: "--:--";
+    in property <string> date: "";
+    in property <float> cpu: 0;
+    in property <float> mem: 0;
+    in property <string> mem-label: "";
+    in property <float> volume: 0;
+    in property <bool> muted: false;
+    in property <bool> drawer-open: false;
+
+    callback toggle-drawer();
+    callback toggle-mute();
+    callback volume-step(int); // +1 / -1
+
+    panel := Rectangle {
+        border-radius: Theme.radius;
+        background: Theme.surface.with-alpha(Theme.surface-opacity);
+        border-width: 1px;
+        border-color: Theme.outline-variant.with-alpha(0.5);
+        animate background, border-color { duration: Motion.colour; easing: ease-in-out; }
+
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 8px;
+            spacing: 8px;
+            alignment: space-between;
+
+            // Left: launcher button that morphs into a pill while the drawer is open.
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                launcher := Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    height: 28px;
+                    width: root.drawer-open ? 72px : 28px;
+                    border-radius: self.height / 2;
+                    background: root.drawer-open ? Theme.primary : (la.has-hover ? Theme.primary-container : Theme.surface-container-high);
+                    animate width { duration: Motion.normal; easing: cubic-bezier(0.05, 0.7, 0.1, 1.0); }
+                    animate background { duration: Motion.fast; }
+                    Glyph {
+                        text: "\u{E71D}"; // AllApps
+                        color: root.drawer-open ? Theme.on-primary : Theme.primary;
+                    }
+                    la := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.toggle-drawer(); }
+                    }
+                }
+            }
+
+            // Centre: clock.
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                Text {
+                    text: root.clock;
+                    color: Theme.on-surface;
+                    font-size: 14px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    animate color { duration: Motion.colour; }
+                }
+                Text {
+                    text: root.date;
+                    color: Theme.on-surface-variant;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    animate color { duration: Motion.colour; }
+                }
+            }
+
+            // Right: telemetry + volume.
+            HorizontalLayout {
+                alignment: end;
+                spacing: 6px;
+                StatPill { glyph: "\u{E9D9}"; label: "CPU " + round(root.cpu * 100) + "%"; value: root.cpu; }
+                StatPill { glyph: "\u{E964}"; label: root.mem-label; value: root.mem; }
+                StatPill {
+                    glyph: root.muted ? "\u{E74F}" : "\u{E767}";
+                    label: root.muted ? "Muted" : round(root.volume * 100) + "%";
+                    value: root.muted ? 0 : root.volume;
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.toggle-mute(); }
+                        scroll-event(e) => {
+                            root.volume-step(e.delta-y > 0px ? 1 : -1);
+                            accept
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

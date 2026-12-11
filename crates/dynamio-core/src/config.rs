@@ -1,0 +1,171 @@
+//! TOML configuration schema. Every field has a default, so partial files are valid.
+
+use crate::theme::ThemeMode;
+use serde::{Deserialize, Serialize};
+
+pub const DEFAULT_TOML: &str = include_str!("../../../config/default.toml");
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub general: General,
+    pub appearance: Appearance,
+    pub palette: PaletteConfig,
+    pub bar: BarConfig,
+    pub drawer: DrawerConfig,
+    pub telemetry: TelemetryConfig,
+    pub launcher: LauncherConfig,
+}
+
+impl Config {
+    pub fn parse(s: &str) -> Result<Self, toml::de::Error> {
+        toml::from_str(s)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct General {
+    pub hotkey: String,
+}
+
+impl Default for General {
+    fn default() -> Self {
+        Self { hotkey: "Win+Alt+Space".into() }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Backdrop {
+    None,
+    Mica,
+    #[default]
+    Acrylic,
+    Tabbed,
+    Blur,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Appearance {
+    pub mode: ThemeMode,
+    pub backdrop: Backdrop,
+    pub surface_opacity: f32,
+    pub radius: f32,
+    pub font: String,
+    pub icon_font: String,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self {
+            mode: ThemeMode::Auto,
+            backdrop: Backdrop::Acrylic,
+            surface_opacity: 0.78,
+            radius: 14.0,
+            font: "Segoe UI Variable Text".into(),
+            icon_font: "Segoe Fluent Icons".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PaletteConfig {
+    /// `wallpaper`, `accent`, or a `#rrggbb` colour.
+    pub source: String,
+    pub poll_ms: u64,
+    pub export_scheme: bool,
+}
+
+impl Default for PaletteConfig {
+    fn default() -> Self {
+        Self { source: "wallpaper".into(), poll_ms: 2000, export_scheme: true }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BarConfig {
+    pub enabled: bool,
+    pub height: u32,
+    pub margin: u32,
+    pub click_through: bool,
+}
+
+impl Default for BarConfig {
+    fn default() -> Self {
+        Self { enabled: true, height: 40, margin: 8, click_through: false }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DrawerConfig {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Default for DrawerConfig {
+    fn default() -> Self {
+        Self { width: 620, height: 520 }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TelemetryConfig {
+    pub interval_ms: u64,
+}
+
+impl Default for TelemetryConfig {
+    fn default() -> Self {
+        Self { interval_ms: 1000 }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LauncherConfig {
+    pub index_start_menu: bool,
+    pub max_results: usize,
+    pub apps: Vec<AppSpec>,
+}
+
+impl Default for LauncherConfig {
+    fn default() -> Self {
+        Self { index_start_menu: true, max_results: 7, apps: Vec::new() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AppSpec {
+    pub name: String,
+    /// Anything `ShellExecute` accepts: exe, path, .lnk, URI (`ms-settings:`), ...
+    pub command: String,
+    #[serde(default)]
+    pub args: Option<String>,
+    #[serde(default)]
+    pub glyph: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_file_parses() {
+        let c = Config::parse(DEFAULT_TOML).expect("default.toml must parse");
+        assert_eq!(c.general.hotkey, "Win+Alt+Space");
+        assert!(!c.launcher.apps.is_empty());
+    }
+
+    #[test]
+    fn partial_file_uses_defaults() {
+        let c = Config::parse("[bar]\nheight = 32\n").unwrap();
+        assert_eq!(c.bar.height, 32);
+        assert_eq!(c.bar.margin, 8);
+        assert_eq!(c.appearance.backdrop, Backdrop::Acrylic);
+    }
+}
