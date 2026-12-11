@@ -9,6 +9,7 @@ pub enum Builtin {
     RefreshPalette,
     Lock,
     Settings,
+    Wallpapers,
     Quit,
 }
 
@@ -47,6 +48,7 @@ pub fn build_entries(cfg: &Config) -> Vec<Entry> {
     }
 
     for b in [
+        builtin("Wallpapers", "Pick a wallpaper", "\u{E91B}", Builtin::Wallpapers),
         builtin("Lock", "Lock this PC", "\u{E72E}", Builtin::Lock),
         builtin("Windows Settings", "ms-settings:", "\u{E713}", Builtin::Settings),
         builtin("Reload Dynamio config", "Re-read config.toml", "\u{E72C}", Builtin::ReloadConfig),

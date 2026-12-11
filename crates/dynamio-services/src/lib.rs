@@ -7,6 +7,7 @@ pub mod media;
 pub mod palette;
 pub mod telemetry;
 pub mod visualizer;
+pub mod wallpapers;
 
 use dynamio_core::{config::{Config, TaskbarMode}, hotkey::Hotkey, HotkeyAction, ServiceEvent, Sink};
 use dynamio_win::hotkey::HotkeyThread;
@@ -20,7 +21,9 @@ pub struct Services {
     media: Sender<media::Cmd>,
     visualizer: Sender<visualizer::Cmd>,
     dock: Sender<dock::Cmd>,
+    wallpapers: Sender<wallpapers::Cmd>,
     dock_settings: dock::Settings,
+    wallpaper_cfg: dynamio_core::config::WallpapersConfig,
     visualizer_active: bool,
     bands: usize,
     hotkeys: Option<HotkeyThread>,
@@ -44,7 +47,9 @@ impl Services {
         }
         let mut s = Self {
             dock: dock::spawn(dock_settings.clone(), sink.clone()),
+            wallpapers: wallpapers::spawn(sink.clone()),
             dock_settings,
+            wallpaper_cfg: cfg.wallpapers.clone(),
             palette: palette::spawn(palette::Settings::from_config(cfg, export), sink.clone()),
             telemetry: telemetry::spawn(cfg.telemetry.interval_ms, sink.clone()),
             config: config_watch::spawn(cfg_path, sink.clone()),
@@ -56,7 +61,7 @@ impl Services {
             hotkey_spec: String::new(),
             sink,
         };
-        s.rebind_hotkeys(&cfg.general.hotkey);
+        s.rebind_hotkeys(&hotkey_specs(cfg));
         s
     }
 
@@ -69,14 +74,24 @@ impl Services {
             self.bands = cfg.visualizer.bands;
             let _ = self.visualizer.send(visualizer::Cmd::Bands(self.bands));
         }
-        if cfg.general.hotkey != self.hotkey_spec {
-            self.rebind_hotkeys(&cfg.general.hotkey);
+        let specs = hotkey_specs(cfg);
+        if specs.iter().map(|(_, s)| *s).collect::<Vec<_>>().join("|") != self.hotkey_spec {
+            self.rebind_hotkeys(&specs);
         }
+        self.wallpaper_cfg = cfg.wallpapers.clone();
         let ds = dock_settings(cfg);
         if ds != self.dock_settings {
             self.dock_settings = ds.clone();
             let _ = self.dock.send(dock::Cmd::Reconfigure(ds));
         }
+    }
+
+    pub fn wallpaper_scan(&self, card: wallpapers::CardSize, have: std::collections::HashSet<PathBuf>) {
+        let _ = self.wallpapers.send(wallpapers::Cmd::Scan { cfg: self.wallpaper_cfg.clone(), card, have });
+    }
+
+    pub fn wallpaper_apply(&self, path: PathBuf) {
+        let _ = self.wallpapers.send(wallpapers::Cmd::Apply(path));
     }
 
     pub fn dock_click(&self, key: String) {
@@ -119,21 +134,49 @@ impl Services {
         let _ = self.config.send(config_watch::Cmd::ForceReload);
     }
 
-    fn rebind_hotkeys(&mut self, spec: &str) {
+    fn rebind_hotkeys(&mut self, specs: &[(HotkeyAction, &str)]) {
         self.hotkeys = None; // unregister old bindings first
-        self.hotkey_spec = spec.to_string();
-        match spec.parse::<Hotkey>() {
-            Ok(hk) => {
-                let sink = self.sink.clone();
-                self.hotkeys = Some(HotkeyThread::spawn(vec![(HotkeyAction::ToggleDrawer.id(), hk)], move |id| {
-                    if let Some(a) = HotkeyAction::from_id(id) {
-                        sink(ServiceEvent::Hotkey(a));
-                    }
-                }));
+        self.hotkey_spec = specs.iter().map(|(_, s)| *s).collect::<Vec<_>>().join("|");
+        // Win+... shortcuts go through the keyboard hook: it sees keys before RegisterHotKey,
+        // so they still work when another program has claimed the same combination.
+        let mut bindings = Vec::new();
+        let mut hooked = Vec::new();
+        for (action, spec) in specs {
+            if spec.trim().is_empty() {
+                continue;
             }
-            Err(e) => log::warn!("{e}"),
+            match spec.parse::<Hotkey>() {
+                Ok(hk) if hk.win => hooked.push((action.id(), hk)),
+                Ok(hk) => bindings.push((action.id(), hk)),
+                Err(e) => log::warn!("{e}"),
+            }
         }
+        let sink = self.sink.clone();
+        dynamio_win::winkey::set_chords(hooked, move |id| {
+            if let Some(a) = HotkeyAction::from_id(id) {
+                sink(ServiceEvent::Hotkey(a));
+            }
+        });
+        if bindings.is_empty() {
+            return;
+        }
+        let sink = self.sink.clone();
+        self.hotkeys = Some(HotkeyThread::spawn(bindings, move |id| {
+            if let Some(a) = HotkeyAction::from_id(id) {
+                sink(ServiceEvent::Hotkey(a));
+            }
+        }));
     }
+}
+
+fn hotkey_specs(cfg: &Config) -> [(HotkeyAction, &str); 2] {
+    [
+        (HotkeyAction::ToggleDrawer, cfg.general.hotkey.as_str()),
+        (HotkeyAction::ToggleWallpapers, cfg.general.wallpaper_hotkey.as_str()),
+    ]
+}
+
+impl Services {
 }
 
 impl Drop for Services {
@@ -144,6 +187,7 @@ impl Drop for Services {
         let _ = self.media.send(media::Cmd::Shutdown);
         let _ = self.visualizer.send(visualizer::Cmd::Shutdown);
         let _ = self.dock.send(dock::Cmd::Shutdown);
+        let _ = self.wallpapers.send(wallpapers::Cmd::Shutdown);
         // Always give the user their taskbar back.
         dynamio_win::taskbar::show();
     }

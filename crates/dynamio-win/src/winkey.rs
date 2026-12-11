@@ -3,14 +3,16 @@
 //! A low-level keyboard hook watches the Win keys. If Win is pressed and released with no
 //! other key in between, we inject a harmless unassigned key just before the release —
 //! Windows then treats it as a Win+key chord and does not open Start — and fire the
-//! callback. Any real chord (Win+E, Win+Tab, Win+Alt+Space, ...) passes through untouched.
+//! callback. Any real chord (Win+E, Win+Tab, ...) passes through untouched, except the
+//! Win+... shortcuts Dynamio itself binds (see [`set_chords`]), which are handled here.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_LWIN, VK_RWIN,
+    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL,
+    VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, SetWindowsHookExW, KBDLLHOOKSTRUCT, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP,
@@ -26,6 +28,69 @@ static ENABLED: AtomicBool = AtomicBool::new(false);
 static WIN_DOWN: AtomicBool = AtomicBool::new(false);
 static CHORD: AtomicBool = AtomicBool::new(false);
 static CALLBACK: OnceLock<Mutex<Box<dyn Fn() + Send>>> = OnceLock::new();
+
+/// A Win+... shortcut handled inside the hook, so it works even when another program has
+/// already registered the same combination with `RegisterHotKey`.
+struct Chord {
+    id: i32,
+    vk: u16,
+    ctrl: bool,
+    alt: bool,
+    shift: bool,
+}
+
+struct Chords {
+    list: Vec<Chord>,
+    on_chord: Box<dyn Fn(i32) + Send>,
+    /// Key whose key-up we must also swallow.
+    swallowing: Option<u16>,
+}
+
+static CHORDS: Mutex<Option<Chords>> = Mutex::new(None);
+
+/// Replaces the Win+... shortcuts the hook handles. `on_chord(id)` runs inside the hook.
+pub fn set_chords(bindings: Vec<(i32, dynamio_core::hotkey::Hotkey)>, on_chord: impl Fn(i32) + Send + 'static) {
+    let list = bindings
+        .into_iter()
+        .filter_map(|(id, hk)| {
+            let vk = crate::hotkey::vk_code(&hk.key)? as u16;
+            Some(Chord { id, vk, ctrl: hk.ctrl, alt: hk.alt, shift: hk.shift })
+        })
+        .collect();
+    if let Ok(mut c) = CHORDS.lock() {
+        *c = Some(Chords { list, on_chord: Box::new(on_chord), swallowing: None });
+    }
+}
+
+fn held(vk: VIRTUAL_KEY) -> bool {
+    unsafe { GetAsyncKeyState(vk.0 as i32) < 0 }
+}
+
+/// Returns true if the event was one of our chords (and must be swallowed).
+fn handle_chord(vk: u16, down: bool, up: bool) -> bool {
+    let Ok(mut guard) = CHORDS.lock() else { return false };
+    let Some(chords) = guard.as_mut() else { return false };
+    if up && chords.swallowing == Some(vk) {
+        chords.swallowing = None;
+        return true;
+    }
+    if !down || !WIN_DOWN.load(Ordering::Relaxed) {
+        return false;
+    }
+    let (ctrl, alt, shift) = (held(VK_CONTROL), held(VK_MENU), held(VK_SHIFT));
+    let Some(id) = chords.list.iter().find(|c| c.vk == vk && c.ctrl == ctrl && c.alt == alt && c.shift == shift).map(|c| c.id)
+    else {
+        return false;
+    };
+    if chords.swallowing != Some(vk) {
+        // First press (not auto-repeat): a harmless key keeps Start and the Alt menu from
+        // opening when the modifiers are released, then run the action.
+        chords.swallowing = Some(vk);
+        send_dummy();
+        (chords.on_chord)(id);
+    }
+    true
+}
 
 /// Installs the hook on the *calling* thread, which must run a message loop (the UI
 /// thread). `on_tap` runs inside the hook: keep it quick.
@@ -56,9 +121,6 @@ pub fn drop_raw_keyboard() {
 
 pub fn set_enabled(on: bool) {
     ENABLED.store(on, Ordering::Relaxed);
-    if !on {
-        WIN_DOWN.store(false, Ordering::Relaxed);
-    }
 }
 
 fn send_dummy() {
@@ -76,7 +138,7 @@ fn send_dummy() {
 
 unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe {
-        if code >= 0 && ENABLED.load(Ordering::Relaxed) {
+        if code >= 0 {
             let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
             if kb.dwExtraInfo != MAGIC {
                 let vk = kb.vkCode as u16;
@@ -84,13 +146,18 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
                 let msg = wparam.0 as u32;
                 let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
                 let up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+                if !is_win && handle_chord(vk, down, up) {
+                    CHORD.store(true, Ordering::Relaxed);
+                    return LRESULT(1);
+                }
                 if is_win && down {
                     // Auto-repeat sends more downs; only the first starts a gesture.
                     if !WIN_DOWN.swap(true, Ordering::Relaxed) {
                         CHORD.store(false, Ordering::Relaxed);
                     }
                 } else if is_win && up {
-                    if WIN_DOWN.swap(false, Ordering::Relaxed) && !CHORD.load(Ordering::Relaxed) {
+                    let tap = WIN_DOWN.swap(false, Ordering::Relaxed) && !CHORD.load(Ordering::Relaxed);
+                    if tap && ENABLED.load(Ordering::Relaxed) {
                         send_dummy(); // cancels Start before the Win-up reaches the shell
                         if let Some(cb) = CALLBACK.get() {
                             if let Ok(cb) = cb.lock() {

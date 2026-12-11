@@ -13,6 +13,6 @@ pub mod theme;
 pub use color::{Oklab, Oklch, Rgb};
 pub use config::Config;
 pub use events::{
-    ArtImage, AudioState, Desktops, DockItem, HotkeyAction, MediaState, PowerState, ServiceEvent, Sink, SystemStats,
+    ArtImage, AudioState, Desktops, DockItem, WallThumb, HotkeyAction, MediaState, PowerState, ServiceEvent, Sink, SystemStats,
 };
 pub use theme::{ThemeMode, ThemeTokens};

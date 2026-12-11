@@ -17,6 +17,25 @@ pub struct Config {
     pub launcher: LauncherConfig,
     pub visualizer: VisualizerConfig,
     pub dock: DockConfig,
+    pub wallpapers: WallpapersConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WallpapersConfig {
+    /// Folders to browse. Empty = Pictures\Wallpapers, Pictures, and the current wallpaper's folder.
+    /// `%VAR%` environment variables are expanded.
+    pub folders: Vec<String>,
+    /// Look inside sub-folders too.
+    pub recursive: bool,
+    /// Upper bound on wallpapers shown (keeps memory in check).
+    pub max: usize,
+}
+
+impl Default for WallpapersConfig {
+    fn default() -> Self {
+        Self { folders: Vec::new(), recursive: true, max: 100 }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -77,13 +96,15 @@ impl Config {
 #[serde(default)]
 pub struct General {
     pub hotkey: String,
+    /// Opens/closes the wallpaper picker. Empty disables it.
+    pub wallpaper_hotkey: String,
     /// Tapping the Windows key on its own opens the launcher instead of Start.
     pub win_key_opens_launcher: bool,
 }
 
 impl Default for General {
     fn default() -> Self {
-        Self { hotkey: "Win+Alt+Space".into(), win_key_opens_launcher: true }
+        Self { hotkey: "Win+Alt+Space".into(), wallpaper_hotkey: "Win+Alt+W".into(), win_key_opens_launcher: true }
     }
 }
 

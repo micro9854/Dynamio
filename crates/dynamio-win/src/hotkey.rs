@@ -83,7 +83,7 @@ fn modifiers(hk: &Hotkey) -> HOT_KEY_MODIFIERS {
     m
 }
 
-fn vk_code(key: &str) -> Option<u32> {
+pub fn vk_code(key: &str) -> Option<u32> {
     let k = key.to_ascii_uppercase();
     if k.len() == 1 {
         let c = k.as_bytes()[0];

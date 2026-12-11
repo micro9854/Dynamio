@@ -79,20 +79,38 @@ pub struct DockItem {
     pub focused: bool,
 }
 
+/// A wallpaper card for the picker: two pre-masked slanted thumbnails (wide = selected).
+#[derive(Debug, Clone)]
+pub struct WallThumb {
+    pub path: std::path::PathBuf,
+    pub wide: ArtImage,
+    pub narrow: ArtImage,
+    /// Colour family, index into `palette::MOODS`.
+    pub mood: u8,
+    pub width: u32,
+    pub height: u32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HotkeyAction {
     ToggleDrawer,
+    ToggleWallpapers,
 }
 
 impl HotkeyAction {
     pub const fn id(self) -> i32 {
         match self {
             HotkeyAction::ToggleDrawer => 1,
+            HotkeyAction::ToggleWallpapers => 2,
         }
     }
 
     pub fn from_id(id: i32) -> Option<Self> {
-        (id == 1).then_some(HotkeyAction::ToggleDrawer)
+        match id {
+            1 => Some(HotkeyAction::ToggleDrawer),
+            2 => Some(HotkeyAction::ToggleWallpapers),
+            _ => None,
+        }
     }
 }
 
@@ -108,6 +126,9 @@ pub enum ServiceEvent {
     Media(Option<Box<MediaState>>),
     Spectrum(crate::spectrum::SpectrumFrame),
     Dock(Vec<DockItem>),
+    /// Wallpaper files found by a scan (sorted), before any thumbnails exist.
+    WallpaperList(Vec<std::path::PathBuf>),
+    WallpaperThumb(Box<WallThumb>),
     /// A fullscreen app (game, video) owns the foreground on the primary monitor.
     Fullscreen(bool),
     ConfigReloaded(Box<Config>),

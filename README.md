@@ -43,6 +43,7 @@ cargo test --workspace
 | Input | Action |
 |---|---|
 | Win (tap), Win+Alt+Space | Toggle dashboard (Launcher page) |
+| Win+Alt+W | Toggle wallpaper picker |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous page |
 | ↑ ↓ Tab, Enter | Pick and launch (Launcher) |
 | Space, ← → | Play/pause, previous/next (Media) |

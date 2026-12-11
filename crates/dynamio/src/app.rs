@@ -2,7 +2,9 @@
 //! (via `invoke_from_event_loop`) and UI callbacks (via `defer`) can reach it.
 
 use crate::launcher::{self, Action, Builtin, Entry};
-use crate::{AppEntry, BarWindow, DockEntry, DockWindow, DrawerWindow, Theme};
+use crate::{AppEntry, BarWindow, DockEntry, DockWindow, DrawerWindow, Theme, WallCard, WallpaperWindow};
+use dynamio_core::WallThumb;
+use dynamio_services::wallpapers::CardSize;
 use dynamio_core::config::{Appearance, Backdrop, BarStyle, Config, TaskbarMode};
 use dynamio_core::theme::ThemeMode;
 use dynamio_win::display::{self, Mode};
@@ -68,6 +70,18 @@ pub struct App {
     dock_icons: HashMap<String, (usize, Image)>,
     dock_styled: bool,
     fullscreen: bool,
+    walls: WallpaperWindow,
+    wall_files: Vec<PathBuf>,
+    wall_cache: HashMap<PathBuf, WallEntry>,
+    /// Indices into `wall_files` currently shown (after colour + search filters).
+    wall_visible: Vec<usize>,
+    wall_model: Rc<VecModel<WallCard>>,
+    wall_current: Option<PathBuf>,
+    wall_open: bool,
+    wall_was_foreground: bool,
+    wall_styled: bool,
+    wall_timer: Timer,
+    wall_card_px: Option<CardSize>,
     modes: Vec<Mode>,
     mode_countdown: i32,
     mode_timer: Timer,
@@ -105,6 +119,7 @@ impl App {
         bar: BarWindow,
         drawer: DrawerWindow,
         dock: DockWindow,
+        walls: WallpaperWindow,
     ) -> anyhow::Result<()> {
         let sink: Sink = Arc::new(|ev: ServiceEvent| {
             let _ = slint::invoke_from_event_loop(move || with_app(|app| app.handle(ev)));
@@ -122,6 +137,8 @@ impl App {
         bar.set_meter(ModelRc::from(meter.clone()));
         let dock_model = Rc::new(VecModel::<DockEntry>::default());
         dock.set_items(ModelRc::from(dock_model.clone()));
+        let wall_model = Rc::new(VecModel::<WallCard>::default());
+        walls.set_cards(ModelRc::from(wall_model.clone()));
 
         let app = App {
             dock,
@@ -130,6 +147,17 @@ impl App {
             dock_icons: HashMap::new(),
             dock_styled: false,
             fullscreen: false,
+            walls,
+            wall_files: Vec::new(),
+            wall_cache: HashMap::new(),
+            wall_visible: Vec::new(),
+            wall_model,
+            wall_current: None,
+            wall_open: false,
+            wall_was_foreground: false,
+            wall_styled: false,
+            wall_timer: Timer::default(),
+            wall_card_px: None,
             modes: Vec::new(),
             mode_countdown: 0,
             mode_timer: Timer::default(),
@@ -199,6 +227,18 @@ impl App {
             defer(move |a| a.services.set_volume((a.audio.volume + dir as f32 * 0.04).clamp(0.0, 1.0)))
         });
 
+        let w = &self.walls;
+        w.on_select(|i| defer(move |a| a.wall_select(i)));
+        w.on_apply(|i| defer(move |a| a.wall_apply(i)));
+        w.on_close_requested(|| defer(|a| a.close_wallpapers()));
+        w.on_mood_picked(|m| {
+            defer(move |a| {
+                a.walls.set_mood(m);
+                a.wall_filter();
+            })
+        });
+        w.on_query_edited(|_| defer(|a| a.wall_filter()));
+
         let k = &self.dock;
         k.on_clicked(|i| defer(move |a| a.dock_action(i as usize, false)));
         k.on_launch_new(|i| defer(move |a| a.dock_action(i as usize, true)));
@@ -228,6 +268,7 @@ impl App {
                     "palette" => Builtin::RefreshPalette,
                     "config" => Builtin::OpenConfig,
                     "reload" => Builtin::ReloadConfig,
+                    "wallpapers" => Builtin::Wallpapers,
                     "quit" => Builtin::Quit,
                     other => return log::warn!("unknown action {other}"),
                 };
@@ -283,7 +324,15 @@ impl App {
                     self.restyle_windows();
                 }
             }
-            ServiceEvent::Wallpaper(p) => log::info!("wallpaper: {:?}", p),
+            ServiceEvent::Wallpaper(p) => {
+                log::info!("wallpaper: {:?}", p);
+                if p.is_some() && p != self.wall_current {
+                    self.wall_current = p;
+                    self.wall_refresh_rows();
+                }
+            }
+            ServiceEvent::WallpaperList(files) => self.wall_list(files),
+            ServiceEvent::WallpaperThumb(t) => self.wall_thumb(*t),
             ServiceEvent::Stats(s) => self.apply_stats(s),
             ServiceEvent::Audio(a) => {
                 self.audio = a;
@@ -303,9 +352,202 @@ impl App {
             ServiceEvent::ConfigReloaded(cfg) => self.apply_config(*cfg),
             ServiceEvent::ConfigError(e) => self.drawer.set_status(format!("Config error: {e}").into()),
             ServiceEvent::Hotkey(HotkeyAction::ToggleDrawer) => self.toggle_drawer_at(TAB_LAUNCHER),
+            ServiceEvent::Hotkey(HotkeyAction::ToggleWallpapers) => {
+                log::debug!("wallpaper hotkey (open: {})", self.wall_open);
+                if self.wall_open {
+                    self.close_wallpapers();
+                } else {
+                    self.open_wallpapers();
+                }
+            }
             ServiceEvent::Dock(items) => self.apply_dock(items),
             ServiceEvent::Fullscreen(fs) => self.apply_fullscreen(fs),
         }
+    }
+
+    // ---- wallpaper picker ----------------------------------------------------------------
+
+    fn open_wallpapers(&mut self) {
+        if self.drawer_open {
+            self.close_drawer();
+        }
+        self.wall_timer.stop();
+        let m = monitor::primary_monitor();
+        let s = m.scale;
+        // Logical window: wide strip across the middle of the screen.
+        let w = ((m.full.w as f32 * 0.94) as i32).max(600);
+        let h = (440.0 * s).round() as i32;
+        self.walls.window().set_size(PhysicalSize::new(w as u32, h as u32));
+        self.walls.window().set_position(PhysicalPosition::new(m.full.x + (m.full.w - w) / 2, m.full.y + (m.full.h - h) / 2));
+
+        // Thumbnails are rendered for the current scale; a DPI change invalidates them.
+        let px = |l: f32| (l * s).round() as u32;
+        let card = CardSize {
+            wide: px(self.walls.get_card_w() / 1.0),
+            narrow: px(self.walls.get_card_n()),
+            height: px(self.walls.get_card_h()),
+            slant: px(self.walls.get_card_s()),
+        };
+        if self.wall_card_px != Some(card) {
+            self.wall_cache.clear();
+            self.wall_card_px = Some(card);
+        }
+        self.wall_current = dynamio_win::wallpaper::current_wallpaper();
+        self.walls.set_status(SharedString::new());
+        self.walls.set_scanning(self.wall_files.is_empty());
+        self.services.wallpaper_scan(card, self.wall_cache.keys().cloned().collect());
+
+        if let Err(e) = self.walls.show() {
+            log::error!("show wallpapers: {e}");
+            return;
+        }
+        self.wall_open = true;
+        self.wall_was_foreground = false;
+        log::debug!("wallpaper picker shown");
+        style_when_ready(Surface::Walls, 0);
+        self.walls.invoke_focus_search();
+        // Let the window appear before flipping `open`, so the cards animate in.
+        Timer::single_shot(Duration::from_millis(16), || with_app(|a| a.walls.set_open(a.wall_open)));
+
+        // Opened from a shortcut, the modifiers are still held: releasing Win can briefly hand
+        // focus back to the shell. For a short while, take focus back instead of closing.
+        let opened = std::time::Instant::now();
+        self.wall_timer.start(TimerMode::Repeated, Duration::from_millis(150), move || {
+            with_app(|a| {
+                if !a.wall_open {
+                    return;
+                }
+                let handle = a.walls.window().window_handle();
+                if win::is_foreground(&handle) {
+                    a.wall_was_foreground = true;
+                } else if opened.elapsed() < Duration::from_millis(1200) {
+                    win::focus(&handle);
+                } else if a.wall_was_foreground {
+                    log::debug!("wallpaper picker lost focus; closing");
+                    a.close_wallpapers();
+                }
+            })
+        });
+    }
+
+    fn close_wallpapers(&mut self) {
+        if !self.wall_open {
+            return;
+        }
+        log::debug!("closing wallpaper picker");
+        self.wall_open = false;
+        self.wall_timer.stop();
+        self.walls.set_open(false);
+        let walls = self.walls.as_weak();
+        Timer::single_shot(Duration::from_millis(350), move || {
+            if let Some(w) = walls.upgrade() {
+                if !w.get_open() {
+                    let _ = w.hide();
+                }
+            }
+        });
+    }
+
+    fn wall_list(&mut self, files: Vec<PathBuf>) {
+        self.wall_cache.retain(|p, _| files.contains(p));
+        self.wall_files = files;
+        self.walls.set_scanning(false);
+        self.walls.set_total(self.wall_files.len() as i32);
+        self.wall_filter();
+    }
+
+    fn wall_thumb(&mut self, t: WallThumb) {
+        let entry = WallEntry {
+            wide: to_image(&t.wide),
+            narrow: to_image(&t.narrow),
+            mood: t.mood,
+            info: format!("{} × {}", t.width, t.height),
+        };
+        let path = t.path;
+        self.wall_cache.insert(path.clone(), entry);
+        // A newly known colour can change what the active filter shows.
+        if self.walls.get_mood() >= 0 {
+            self.wall_filter();
+            return;
+        }
+        if let Some(row) = self.wall_visible.iter().position(|&i| self.wall_files[i] == path) {
+            self.wall_model.set_row_data(row, self.wall_card(&path));
+        }
+    }
+
+    fn wall_card(&self, path: &PathBuf) -> WallCard {
+        let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let current = self.wall_current.as_ref().is_some_and(|c| same_path(c, path));
+        match self.wall_cache.get(path) {
+            Some(e) => WallCard {
+                wide: e.wide.clone(),
+                narrow: e.narrow.clone(),
+                ready: true,
+                current,
+                name: name.into(),
+                info: if current { format!("{}  ·  in use", e.info) } else { e.info.clone() }.into(),
+            },
+            None => WallCard { ready: false, current, name: name.into(), info: "loading…".into(), ..Default::default() },
+        }
+    }
+
+    /// Applies the colour + search filters, keeping the selection on the same file if possible.
+    fn wall_filter(&mut self) {
+        let keep = self.wall_visible.get(self.walls.get_selected() as usize).map(|&i| self.wall_files[i].clone());
+        let mood = self.walls.get_mood();
+        let query = self.walls.get_query().to_lowercase();
+        self.wall_visible = (0..self.wall_files.len())
+            .filter(|&i| {
+                let p = &self.wall_files[i];
+                let name_ok = query.is_empty()
+                    || p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().contains(&query));
+                let mood_ok = mood < 0 || self.wall_cache.get(p).is_some_and(|e| e.mood as i32 == mood);
+                name_ok && mood_ok
+            })
+            .collect();
+        let rows: Vec<WallCard> = self.wall_visible.iter().map(|&i| self.wall_card(&self.wall_files[i])).collect();
+        self.wall_model.set_vec(rows);
+
+        let find = |p: &PathBuf| self.wall_visible.iter().position(|&i| same_path(&self.wall_files[i], p));
+        let sel = keep.as_ref().and_then(find).or_else(|| self.wall_current.as_ref().and_then(find)).unwrap_or(0);
+        self.walls.set_selected(sel as i32);
+    }
+
+    fn wall_refresh_rows(&mut self) {
+        for (row, &i) in self.wall_visible.iter().enumerate() {
+            let card = self.wall_card(&self.wall_files[i]);
+            self.wall_model.set_row_data(row, card);
+        }
+    }
+
+    fn wall_select(&mut self, i: i32) {
+        let n = self.wall_visible.len() as i32;
+        if n > 0 {
+            self.walls.set_selected(i.clamp(0, n - 1));
+        }
+    }
+
+    fn wall_apply(&mut self, i: i32) {
+        let Some(&idx) = self.wall_visible.get(i as usize) else { return };
+        let path = self.wall_files[idx].clone();
+        log::info!("set wallpaper: {}", path.display());
+        self.wall_current = Some(path.clone());
+        self.wall_refresh_rows();
+        self.walls.set_selected(i);
+        // The palette service notices the change and re-themes everything.
+        self.services.wallpaper_apply(path);
+    }
+
+    fn style_walls(&self) -> bool {
+        let handle = self.walls.window().window_handle();
+        if win::hwnd_of(&handle).is_err() {
+            return false;
+        }
+        let style = win::OverlayStyle { round_corners: false, ..self.overlay_style(Backdrop::None, false, false) };
+        if let Err(e) = win::apply_overlay_style(&handle, &style) {
+            log::warn!("wallpaper picker styling failed: {e:#}");
+        }
+        true
     }
 
     // ---- dock ------------------------------------------------------------------------
@@ -449,6 +691,7 @@ impl App {
         set_theme(&self.bar.global::<Theme>(), &self.theme, &self.cfg.appearance);
         set_theme(&self.drawer.global::<Theme>(), &self.theme, &self.cfg.appearance);
         set_theme(&self.dock.global::<Theme>(), &self.theme, &self.cfg.appearance);
+        set_theme(&self.walls.global::<Theme>(), &self.theme, &self.cfg.appearance);
         let t = &self.theme;
         self.swatches.set_vec(
             [t.primary, t.secondary, t.tertiary, t.primary_container, t.surface_container_high, t.on_surface]
@@ -1015,6 +1258,10 @@ impl App {
             Builtin::RefreshPalette => self.services.refresh_palette(),
             Builtin::Lock => shell::lock_workstation(),
             Builtin::Settings => shell::launch("ms-settings:", None),
+            Builtin::Wallpapers => {
+                // Opened after the dashboard's close animation has started.
+                Timer::single_shot(Duration::from_millis(120), || with_app(|a| a.open_wallpapers()));
+            }
             Builtin::Quit => {
                 let _ = self.bar.hide();
                 let _ = self.drawer.hide();
@@ -1057,6 +1304,18 @@ fn reposition_soon() {
     }
 }
 
+/// A wallpaper's rendered card images, kept while Dynamio runs so reopening is instant.
+struct WallEntry {
+    wide: Image,
+    narrow: Image,
+    mood: u8,
+    info: String,
+}
+
+fn same_path(a: &std::path::Path, b: &std::path::Path) -> bool {
+    a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
+}
+
 fn to_image(a: &ArtImage) -> Image {
     Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&a.rgba, a.width, a.height))
 }
@@ -1066,6 +1325,7 @@ enum Surface {
     Bar,
     Drawer,
     Dock,
+    Walls,
 }
 
 /// Slint (on winit 0.30) creates native windows lazily inside the event loop, so the HWND
@@ -1084,6 +1344,11 @@ fn style_when_ready(surface: Surface, attempt: u32) {
                 Surface::Drawer => a.style_drawer(),
                 Surface::Dock if a.dock_styled => return,
                 Surface::Dock => a.style_dock(),
+                Surface::Walls if a.wall_styled => {
+                    win::focus(&a.walls.window().window_handle());
+                    return;
+                }
+                Surface::Walls => a.style_walls(),
             };
             if !done {
                 if attempt < 120 {
@@ -1100,6 +1365,10 @@ fn style_when_ready(surface: Surface, attempt: u32) {
                     let _ = a.bar.hide();
                     let _ = a.bar.show();
                     a.reserve_bar();
+                }
+                Surface::Walls => {
+                    a.wall_styled = true;
+                    win::focus(&a.walls.window().window_handle());
                 }
                 Surface::Dock => {
                     a.dock_styled = true;

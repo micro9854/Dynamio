@@ -7,6 +7,23 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SystemParametersInfoW, SPI_GETDESKWALLPAPER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
 };
 
+/// Sets the desktop wallpaper (all monitors) and saves it to the user profile.
+/// Can take a moment while Windows transcodes the image; call off the UI thread.
+pub fn set_wallpaper(path: &std::path::Path) -> windows::core::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::UI::WindowsAndMessaging::{SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE};
+    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    wide.push(0);
+    unsafe {
+        SystemParametersInfoW(
+            SPI_SETDESKWALLPAPER,
+            0,
+            Some(wide.as_mut_ptr() as *mut c_void),
+            SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
+        )
+    }
+}
+
 /// Path of the primary wallpaper image, if there is one we can read.
 ///
 /// Falls back to Windows' cached `TranscodedWallpaper` (no extension; callers must sniff the

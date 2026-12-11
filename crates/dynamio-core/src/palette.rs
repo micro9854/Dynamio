@@ -77,6 +77,50 @@ pub fn pick_seed(swatches: &[Swatch]) -> Option<Rgb> {
     swatches.iter().find(|s| s.share >= 0.01).or(swatches.first()).map(|s| s.color)
 }
 
+/// Colour families used to filter wallpapers, in display order.
+pub const MOODS: [&str; 9] = ["Mono", "Red", "Orange", "Yellow", "Green", "Cyan", "Blue", "Purple", "Pink"];
+
+/// Which colour family (index into [`MOODS`]) a wallpaper's seed colour belongs to.
+pub fn mood_of(seed: Rgb) -> u8 {
+    let c = seed.to_oklch();
+    if c.c < 0.035 {
+        return 0;
+    }
+    match c.h {
+        // OKLCH hues: pure red sits near 29°, orange ~55°, yellow ~100°, green ~140°,
+        // cyan ~195°, blue ~260°, purple ~305°, pink ~350°.
+        h if !(42.0..345.0).contains(&h) => {
+            if (345.0..360.0).contains(&h) && c.l > 0.6 { 8 } else { 1 } // light reds read as pink
+        }
+        h if h < 75.0 => 2,  // orange
+        h if h < 120.0 => 3, // yellow
+        h if h < 170.0 => 4, // green
+        h if h < 230.0 => 5, // cyan
+        h if h < 285.0 => 6, // blue
+        h if h < 330.0 => 7, // purple
+        _ => 8,              // pink
+    }
+}
+
+#[cfg(test)]
+mod mood_tests {
+    use super::*;
+
+    #[test]
+    fn moods_match_obvious_colours() {
+        let m = |hex: &str| MOODS[mood_of(Rgb::from_hex(hex).unwrap()) as usize];
+        assert_eq!(m("#808080"), "Mono");
+        assert_eq!(m("#e02020"), "Red");
+        assert_eq!(m("#f08020"), "Orange");
+        assert_eq!(m("#e8d020"), "Yellow");
+        assert_eq!(m("#30b040"), "Green");
+        assert_eq!(m("#20c0d0"), "Cyan");
+        assert_eq!(m("#2050e0"), "Blue");
+        assert_eq!(m("#8030d0"), "Purple");
+        assert_eq!(m("#e040a0"), "Pink");
+    }
+}
+
 fn nearest(centroids: &[Oklab], p: Oklab) -> usize {
     let mut best = (0, f32::MAX);
     for (i, c) in centroids.iter().enumerate() {

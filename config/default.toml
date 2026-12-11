@@ -4,6 +4,7 @@
 # Opens the dashboard. Modifiers: Ctrl, Alt, Shift, Win.
 # Keys: A-Z, 0-9, F1-F24, Space, Enter, Tab, Esc, Backquote.
 hotkey = "Win+Alt+Space"
+wallpaper_hotkey = "Win+Alt+W"   # opens the wallpaper picker ("" to disable)
 win_key_opens_launcher = true   # tap Win alone to open the launcher (Win+key shortcuts still work)
 
 [appearance]
@@ -69,3 +70,10 @@ glyph = ""
 name = "File Explorer"
 command = "explorer.exe"
 glyph = ""
+
+[wallpapers]
+# Folders for the picker. Empty = Pictures\Wallpapers, Pictures (minus Screenshots/Camera Roll)
+# and the current wallpaper's folder. %VARS% are expanded, e.g. "%USERPROFILE%\\Wallpapers".
+folders = []
+recursive = true
+max = 100
