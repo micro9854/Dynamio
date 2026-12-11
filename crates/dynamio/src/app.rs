@@ -252,6 +252,7 @@ impl App {
             app.refresh_app_index();
             dynamio_win::autostart::refresh_path();
             app.init_transition();
+            app.init_snapshots();
             app.apply_settings_ui();
             app.refresh_modes();
             app.update_edge_watch();
@@ -767,6 +768,46 @@ impl App {
         if let Some(next) = self.wipe_queued.take() {
             self.transition_to(next);
         }
+    }
+
+    /// Developer aid: with `DYNAMIO_SNAPSHOT_DIR` set, creating `<dir>/request` saves a
+    /// transparent PNG of every visible Dynamio window (named after the request's contents).
+    fn init_snapshots(&mut self) {
+        let Some(dir) = std::env::var_os("DYNAMIO_SNAPSHOT_DIR").map(PathBuf::from) else { return };
+        log::info!("snapshot requests watched in {}", dir.display());
+        let timer = Timer::default();
+        timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
+            let req = dir.join("request");
+            let Ok(label) = std::fs::read_to_string(&req) else { return };
+            let _ = std::fs::remove_file(&req);
+            let label = label.trim().to_string();
+            with_app(|a| {
+                let wins: [(&str, &slint::Window); 5] = [
+                    ("bar", a.bar.window()),
+                    ("drawer", a.drawer.window()),
+                    ("dock", a.dock.window()),
+                    ("walls", a.walls.window()),
+                    ("menu", a.menu.window()),
+                ];
+                for (name, w) in wins {
+                    if !w.is_visible() {
+                        continue;
+                    }
+                    match w.take_snapshot() {
+                        Ok(buf) => {
+                            let path = dir.join(format!("{label}-{name}.png"));
+                            let img = image::RgbaImage::from_raw(buf.width(), buf.height(), buf.as_bytes().to_vec());
+                            match img.map(|i| i.save(&path)) {
+                                Some(Ok(())) => log::info!("snapshot: {}", path.display()),
+                                other => log::warn!("snapshot {name}: {other:?}"),
+                            }
+                        }
+                        Err(e) => log::warn!("snapshot {name}: {e}"),
+                    }
+                }
+            });
+        });
+        std::mem::forget(timer); // lives as long as the app
     }
 
     fn place_transition(&self) {

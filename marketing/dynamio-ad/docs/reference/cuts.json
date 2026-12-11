@@ -1,0 +1,14 @@
+{
+ "source": "C:\\Users\\thisi\\Downloads\\snaptik_7633055989180288278_v3.mp4",
+ "duration": 11.167,
+ "threshold": 0.25,
+ "note": "hard cuts only; seamless transitions (match cuts, morphs, irises) are not counted",
+ "cuts": [],
+ "shots": [
+  11.167
+ ],
+ "shot_count": 1,
+ "mean_shot_s": 11.167,
+ "median_shot_s": 11.167,
+ "cuts_per_10s": 0
+}
