@@ -30,7 +30,7 @@ if ($LASTEXITCODE) { throw "iscc failed" }
 $out = "target\installer"
 $zip = "$out\Dynamio-$Version-portable.zip"
 if (Test-Path $zip) { Remove-Item $zip }
-Compress-Archive -Path target\release\dynamio.exe, README.md -DestinationPath $zip
+Compress-Archive -Path target\release\dynamio.exe, README.md, LICENSE-MIT, LICENSE-APACHE -DestinationPath $zip
 
 Get-ChildItem $out | Where-Object Name -like "*$Version*" | ForEach-Object {
     $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
