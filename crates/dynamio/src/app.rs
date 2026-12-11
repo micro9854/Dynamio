@@ -3,7 +3,10 @@
 
 use crate::launcher::{self, Action, Builtin, Entry};
 use crate::{AppEntry, BarWindow, DockEntry, DockWindow, DrawerWindow, Theme};
-use dynamio_core::config::{Appearance, Backdrop, Config};
+use dynamio_core::config::{Appearance, Backdrop, BarStyle, Config, TaskbarMode};
+use dynamio_core::theme::ThemeMode;
+use dynamio_win::display::{self, Mode};
+use std::time::Instant;
 use dynamio_core::spectrum::SpectrumFrame;
 use dynamio_core::{
     ArtImage, AudioState, Desktops, DockItem, HotkeyAction, MediaState, PowerState, Rgb, ServiceEvent, Sink,
@@ -25,6 +28,11 @@ use std::time::Duration;
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+}
+
+/// Called from the keyboard-hook thread when Win is tapped on its own.
+pub fn on_win_tap() {
+    let _ = slint::invoke_from_event_loop(|| with_app(|a| a.toggle_drawer_at(TAB_LAUNCHER)));
 }
 
 /// Runs `f` against the app if it's installed and not already borrowed.
@@ -60,6 +68,14 @@ pub struct App {
     dock_icons: HashMap<String, (usize, Image)>,
     dock_styled: bool,
     fullscreen: bool,
+    modes: Vec<Mode>,
+    mode_countdown: i32,
+    mode_timer: Timer,
+    bar_reveal_until: Instant,
+    dock_reveal_until: Instant,
+    bar_win_hidden: bool,
+    dock_win_hidden: bool,
+    edge_timer: Timer,
     services: Services,
     theme: ThemeTokens,
     audio: AudioState,
@@ -94,6 +110,7 @@ impl App {
             let _ = slint::invoke_from_event_loop(move || with_app(|app| app.handle(ev)));
         });
         let services = Services::start(&cfg, cfg_path.clone(), sink);
+        dynamio_win::winkey::set_enabled(cfg.general.win_key_opens_launcher);
 
         let model = Rc::new(VecModel::<AppEntry>::default());
         let spectrum = Rc::new(VecModel::from(vec![0.0f32; cfg.visualizer.bands * 2]));
@@ -113,6 +130,14 @@ impl App {
             dock_icons: HashMap::new(),
             dock_styled: false,
             fullscreen: false,
+            modes: Vec::new(),
+            mode_countdown: 0,
+            mode_timer: Timer::default(),
+            bar_reveal_until: Instant::now(),
+            dock_reveal_until: Instant::now(),
+            bar_win_hidden: false,
+            dock_win_hidden: false,
+            edge_timer: Timer::default(),
             entries: launcher::build_entries(&cfg),
             theme: ThemeTokens::fallback(true),
             cfg,
@@ -145,6 +170,9 @@ impl App {
             app.apply_theme();
             app.apply_bar_config();
             app.apply_dock_config();
+            app.apply_settings_ui();
+            app.refresh_modes();
+            app.update_edge_watch();
         });
         Ok(())
     }
@@ -188,6 +216,10 @@ impl App {
         d.on_media_prev(|| defer(|a| a.services.media(MediaCmd::Previous)));
         d.on_media_toggle(|| defer(|a| a.services.media(MediaCmd::Toggle)));
         d.on_media_next(|| defer(|a| a.services.media(MediaCmd::Next)));
+        d.on_setting(|key, v| defer(move |a| a.change_setting(&key, v)));
+        d.on_display_apply(|i| defer(move |a| a.display_apply(i as usize)));
+        d.on_display_keep(|| defer(|a| a.display_finish(true)));
+        d.on_display_revert(|| defer(|a| a.display_finish(false)));
         d.on_action(|id| {
             defer(move |a| {
                 let b = match id.as_str() {
@@ -333,14 +365,7 @@ impl App {
     /// Games and fullscreen video get the whole screen: bar hides, dock slides away.
     fn apply_fullscreen(&mut self, fs: bool) {
         self.fullscreen = fs;
-        self.dock.set_away(fs);
-        if self.cfg.bar.enabled {
-            if fs {
-                let _ = self.bar.hide();
-            } else {
-                let _ = self.bar.show();
-            }
-        }
+        self.sync_away();
     }
 
     fn apply_dock_config(&mut self) {
@@ -379,20 +404,14 @@ impl App {
         if !self.cfg.dock.enabled {
             return;
         }
-        let m = monitor::primary_monitor();
-        let s = m.scale;
-        let (_, w, h) = self.dock_metrics();
-        let (w, h) = ((w * s).round() as i32, (h * s).round() as i32);
-        let margin = (self.cfg.bar.margin as f32 * s).round() as i32;
-        self.dock.window().set_size(PhysicalSize::new(w as u32, h as u32));
-        self.dock
-            .window()
-            .set_position(PhysicalPosition::new(m.full.x + (m.full.w - w) / 2, m.full.y + m.full.h - h - margin));
+        let r = self.dock_rect();
+        self.dock.window().set_size(PhysicalSize::new(r.w as u32, r.h as u32));
+        self.dock.window().set_position(PhysicalPosition::new(r.x, r.y));
     }
 
     fn reserve_dock(&self) {
         let Ok(hwnd) = win::hwnd_of(&self.dock.window().window_handle()) else { return };
-        if self.cfg.dock.enabled && self.cfg.dock.reserve_space {
+        if self.cfg.dock.enabled && self.cfg.dock.reserve_space && !self.cfg.dock.auto_hide {
             let m = monitor::primary_monitor();
             let (pill_h, _, _) = self.dock_metrics();
             let margin = self.cfg.bar.margin as f32;
@@ -407,9 +426,10 @@ impl App {
     fn reserve_bar(&self) {
         let Ok(hwnd) = win::hwnd_of(&self.bar.window().window_handle()) else { return };
         let b = &self.cfg.bar;
-        if b.enabled && b.reserve_space {
+        if b.enabled && b.reserve_space && !b.auto_hide {
             let m = monitor::primary_monitor();
-            let thickness = ((b.height as f32 + b.margin as f32 * 1.5) * m.scale).round() as i32;
+            let extra = if b.style == BarStyle::Edge { 0.0 } else { b.margin as f32 * 1.5 };
+            let thickness = ((b.height as f32 + extra) * m.scale).round() as i32;
             appbar::reserve(hwnd, Edge::Top, m.full, thickness);
         } else {
             appbar::release(hwnd);
@@ -418,13 +438,9 @@ impl App {
     }
 
     fn place_bar(&self) {
-        let b = &self.cfg.bar;
-        let m = monitor::primary_monitor();
-        let margin = (b.margin as f32 * m.scale).round() as i32;
-        let h = (b.height as f32 * m.scale).round() as u32;
-        let w = (m.full.w - 2 * margin).max(200) as u32;
-        self.bar.window().set_size(PhysicalSize::new(w, h));
-        self.bar.window().set_position(PhysicalPosition::new(m.full.x + margin, m.full.y + margin));
+        let r = self.bar_rect();
+        self.bar.window().set_size(PhysicalSize::new(r.w as u32, r.h as u32));
+        self.bar.window().set_position(PhysicalPosition::new(r.x, r.y));
     }
 
     // ---- theme & config --------------------------------------------------------------
@@ -457,6 +473,217 @@ impl App {
         self.apply_dock_config();
         self.restyle_windows();
         self.update_visualizer();
+        self.apply_settings_ui();
+        self.update_edge_watch();
+        dynamio_win::winkey::set_enabled(self.cfg.general.win_key_opens_launcher);
+    }
+
+    // ---- settings page ---------------------------------------------------------------
+
+    fn apply_settings_ui(&self) {
+        let (c, d) = (&self.cfg, &self.drawer);
+        let style = match c.bar.style {
+            BarStyle::Floating => 0,
+            BarStyle::Islands => 1,
+            BarStyle::Edge => 2,
+        };
+        d.set_s_bar_style(style);
+        self.bar.set_bar_style(style);
+        d.set_s_bar_autohide(c.bar.auto_hide);
+        d.set_s_seconds(c.bar.show_seconds);
+        d.set_s_taskbar(match c.dock.windows_taskbar {
+            TaskbarMode::Visible => 0,
+            TaskbarMode::AutoHide => 1,
+            TaskbarMode::Hidden => 2,
+        });
+        d.set_s_dock(c.dock.enabled);
+        d.set_s_dock_autohide(c.dock.auto_hide);
+        d.set_s_theme(match c.appearance.mode {
+            ThemeMode::Auto => 0,
+            ThemeMode::Dark => 1,
+            ThemeMode::Light => 2,
+        });
+        d.set_s_visualizer(c.visualizer.enabled);
+        d.set_s_winkey(c.general.win_key_opens_launcher);
+    }
+
+    /// Writes one setting to config.toml (keeping comments) and reloads immediately.
+    fn change_setting(&mut self, key: &str, v: i32) {
+        let pick = |opts: &[&str]| opts.get(v as usize).copied().unwrap_or(opts[0]).to_string();
+        let Some((section, name)) = key.split_once('.') else { return };
+        let value: toml_edit::Value = match key {
+            "bar.style" => pick(&["floating", "islands", "edge"]).into(),
+            "dock.windows_taskbar" => pick(&["visible", "autohide", "hidden"]).into(),
+            "appearance.mode" => pick(&["auto", "dark", "light"]).into(),
+            _ => (v != 0).into(),
+        };
+        match crate::config_file::set(&self.cfg_path, section, name, value) {
+            Ok(()) => self.services.reload_config(),
+            Err(e) => self.drawer.set_status(format!("Could not save setting: {e}").into()),
+        }
+    }
+
+    fn refresh_modes(&mut self) {
+        self.modes = display::modes();
+        let current = display::current();
+        let labels: Vec<SharedString> = self.modes.iter().map(|m| m.to_string().into()).collect();
+        self.drawer.set_display_modes(ModelRc::new(VecModel::from(labels)));
+        self.drawer.set_display_current(current.map(|m| m.to_string()).unwrap_or_default().into());
+        let idx = current.and_then(|c| self.modes.iter().position(|m| *m == c)).unwrap_or(0);
+        self.drawer.set_display_index(idx as i32);
+    }
+
+    /// Tries a mode; it reverts by itself unless the user clicks Keep within 15 s.
+    fn display_apply(&mut self, index: usize) {
+        let Some(&mode) = self.modes.get(index) else { return };
+        if let Err(e) = display::try_mode(mode) {
+            self.drawer.set_status(e.into());
+            return;
+        }
+        self.mode_countdown = 15;
+        self.drawer.set_display_pending(true);
+        self.drawer.set_display_countdown(15);
+        self.relayout_soon();
+        self.mode_timer.start(TimerMode::Repeated, Duration::from_secs(1), || {
+            with_app(|a| {
+                a.mode_countdown -= 1;
+                a.drawer.set_display_countdown(a.mode_countdown);
+                if a.mode_countdown <= 0 {
+                    a.display_finish(false);
+                }
+            })
+        });
+    }
+
+    fn display_finish(&mut self, keep: bool) {
+        self.mode_timer.stop();
+        self.drawer.set_display_pending(false);
+        if keep {
+            if let Some(m) = display::current() {
+                if let Err(e) = display::keep(m) {
+                    self.drawer.set_status(e.into());
+                }
+            }
+        } else {
+            display::revert();
+        }
+        self.refresh_modes();
+        self.relayout_soon();
+    }
+
+    /// After a resolution change: re-measure the monitor and put everything back in place.
+    fn relayout_soon(&self) {
+        Timer::single_shot(Duration::from_millis(600), || {
+            with_app(|a| {
+                a.apply_bar_config();
+                a.apply_dock_config();
+                if a.drawer_open {
+                    a.place_drawer();
+                }
+            })
+        });
+    }
+
+    // ---- auto-hide -------------------------------------------------------------------
+
+    fn update_edge_watch(&mut self) {
+        let any = (self.cfg.bar.enabled && self.cfg.bar.auto_hide) || (self.cfg.dock.enabled && self.cfg.dock.auto_hide);
+        if any {
+            if !self.edge_timer.running() {
+                self.edge_timer.start(TimerMode::Repeated, Duration::from_millis(60), || with_app(|a| a.edge_tick()));
+            }
+        } else {
+            self.edge_timer.stop();
+        }
+        self.sync_away();
+    }
+
+    fn edge_tick(&mut self) {
+        let (cx, cy) = dynamio_win::apps::cursor_pos();
+        let m = monitor::primary_monitor();
+        let now = Instant::now();
+        let hold = Duration::from_millis(700);
+        let inside = |r: monitor::Rect| cx >= r.x && cx < r.x + r.w && cy >= r.y && cy < r.y + r.h;
+        let on_monitor = cx >= m.full.x && cx < m.full.x + m.full.w;
+
+        let bar_hot =
+            self.drawer_open || (on_monitor && cy <= m.full.y + 1) || (!self.bar_win_hidden && inside(self.bar_rect()));
+        if bar_hot {
+            self.bar_reveal_until = now + hold;
+        }
+        let dock_hot = (on_monitor && cy >= m.full.y + m.full.h - 2) || (!self.dock_win_hidden && inside(self.dock_rect()));
+        if dock_hot {
+            self.dock_reveal_until = now + hold;
+        }
+        self.sync_away();
+    }
+
+    /// Slides the bar/dock away (fullscreen or auto-hidden) or back, hiding the native
+    /// window once it is out of view so it never blocks clicks.
+    fn sync_away(&mut self) {
+        let now = Instant::now();
+        let bar_away = self.fullscreen || (self.cfg.bar.auto_hide && now > self.bar_reveal_until);
+        let dock_away = self.fullscreen || (self.cfg.dock.auto_hide && now > self.dock_reveal_until);
+
+        if self.cfg.bar.enabled {
+            if bar_away != self.bar.get_away() {
+                self.bar.set_away(bar_away);
+                if bar_away {
+                    Timer::single_shot(Duration::from_millis(450), || {
+                        with_app(|a| {
+                            if a.bar.get_away() && !a.bar_win_hidden {
+                                let _ = a.bar.hide();
+                                a.bar_win_hidden = true;
+                            }
+                        })
+                    });
+                }
+            }
+            if !bar_away && self.bar_win_hidden {
+                self.bar_win_hidden = false;
+                let _ = self.bar.show();
+            }
+        }
+
+        if self.cfg.dock.enabled {
+            if dock_away != self.dock.get_away() {
+                self.dock.set_away(dock_away);
+                if dock_away {
+                    Timer::single_shot(Duration::from_millis(550), || {
+                        with_app(|a| {
+                            if a.dock.get_away() && !a.dock_win_hidden {
+                                let _ = a.dock.hide();
+                                a.dock_win_hidden = true;
+                            }
+                        })
+                    });
+                }
+            }
+            if !dock_away && self.dock_win_hidden {
+                self.dock_win_hidden = false;
+                let _ = self.dock.show();
+            }
+        }
+    }
+
+    fn bar_margin_px(&self, scale: f32) -> i32 {
+        if self.cfg.bar.style == BarStyle::Edge { 0 } else { (self.cfg.bar.margin as f32 * scale).round() as i32 }
+    }
+
+    fn bar_rect(&self) -> monitor::Rect {
+        let m = monitor::primary_monitor();
+        let margin = self.bar_margin_px(m.scale);
+        let h = (self.cfg.bar.height as f32 * m.scale).round() as i32;
+        monitor::Rect { x: m.full.x + margin, y: m.full.y + margin, w: (m.full.w - 2 * margin).max(200), h }
+    }
+
+    fn dock_rect(&self) -> monitor::Rect {
+        let m = monitor::primary_monitor();
+        let s = m.scale;
+        let (_, w, h) = self.dock_metrics();
+        let (w, h) = ((w * s).round() as i32, (h * s).round() as i32);
+        let margin = (self.cfg.bar.margin as f32 * s).round() as i32;
+        monitor::Rect { x: m.full.x + (m.full.w - w) / 2, y: m.full.y + m.full.h - h - margin, w, h }
     }
 
     fn apply_stats(&self, s: SystemStats) {
@@ -564,7 +791,10 @@ impl App {
         }
         // Positioned against the full monitor: the work area shrinks once we reserve space.
         self.place_bar();
-        if self.fullscreen {
+        if self.bar_win_hidden || self.bar.get_away() {
+            if self.bar_styled {
+                self.reserve_bar();
+            }
             return;
         }
         if let Err(e) = self.bar.show() {
@@ -585,7 +815,7 @@ impl App {
         let h = (self.cfg.drawer.height as f32 * s).round() as i32;
         let margin = (self.cfg.bar.margin as f32 * s).round() as i32;
         let top = if self.cfg.bar.enabled {
-            m.full.y + 2 * margin + (self.cfg.bar.height as f32 * s).round() as i32
+            m.full.y + self.bar_margin_px(s) + margin + (self.cfg.bar.height as f32 * s).round() as i32
         } else {
             m.full.y + margin
         };
@@ -613,7 +843,14 @@ impl App {
         if win::hwnd_of(&handle).is_err() {
             return false;
         }
-        let style = self.overlay_style(self.cfg.appearance.backdrop, self.cfg.bar.click_through, true);
+        let b = &self.cfg.bar;
+        // Islands need see-through gaps and auto-hide slides the panel inside the window,
+        // so neither can use a system backdrop (it fills the whole window rect).
+        let backdrop = if b.style == BarStyle::Islands || b.auto_hide { Backdrop::None } else { self.cfg.appearance.backdrop };
+        let style = win::OverlayStyle {
+            round_corners: b.style == BarStyle::Floating,
+            ..self.overlay_style(backdrop, b.click_through, true)
+        };
         if let Err(e) = win::apply_overlay_style(&handle, &style) {
             log::warn!("bar styling failed: {e:#}");
         }
@@ -673,7 +910,10 @@ impl App {
     }
 
     fn set_tab(&mut self, tab: i32) {
-        self.drawer.set_tab(tab.clamp(0, 2));
+        self.drawer.set_tab(tab.clamp(0, 3));
+        if tab == 3 {
+            self.refresh_modes();
+        }
         self.drawer.invoke_focus_page();
         self.update_visualizer();
     }

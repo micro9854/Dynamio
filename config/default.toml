@@ -4,6 +4,7 @@
 # Opens the dashboard. Modifiers: Ctrl, Alt, Shift, Win.
 # Keys: A-Z, 0-9, F1-F24, Space, Enter, Tab, Esc, Backquote.
 hotkey = "Win+Alt+Space"
+win_key_opens_launcher = true   # tap Win alone to open the launcher (Win+key shortcuts still work)
 
 [appearance]
 mode = "auto"              # auto | dark | light  (auto follows Windows app theme)
@@ -20,6 +21,8 @@ export_scheme = true       # write scheme.json next to this file for other apps
 
 [bar]
 enabled = true
+style = "floating"         # floating | islands | edge
+auto_hide = false          # slide away until the mouse touches the top edge
 height = 44
 margin = 8
 click_through = false
@@ -34,7 +37,8 @@ height = 600
 
 [dock]
 enabled = true
-hide_windows_taskbar = true   # restored automatically when Dynamio quits
+windows_taskbar = "hidden"   # visible | autohide | hidden  (restored when Dynamio quits)
+auto_hide = false
 reserve_space = true
 icon_size = 44
 # Click: focus / minimize / cycle windows.  Middle-click: open a new window.

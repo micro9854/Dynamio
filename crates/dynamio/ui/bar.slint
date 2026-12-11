@@ -1,6 +1,17 @@
 import { Theme, Motion } from "theme.slint";
 import { Glyph, StatPill, IconButton, Spectrum } from "components.slint";
 
+component Island inherits Rectangle {
+    in property <float> amount;
+    y: 0;
+    border-radius: Theme.radius;
+    background: Theme.surface.with-alpha(Theme.surface-opacity * self.amount);
+    border-width: 1px;
+    border-color: Theme.outline-variant.with-alpha(0.5 * self.amount);
+    opacity: self.amount;
+    animate background, border-color { duration: Motion.colour; }
+}
+
 export component BarWindow inherits Window {
     title: "Dynamio Bar";
     no-frame: true;
@@ -41,15 +52,40 @@ export component BarWindow inherits Window {
     callback toggle-mute();
     callback volume-step(int); // +1 / -1
 
+    // 0 = floating (one rounded pill), 1 = islands (separate pills), 2 = edge (flush, square).
+    in property <int> bar-style: 0;
+    in property <bool> away: false; // auto-hidden: slid up out of view
+
+    property <float> solid: root.bar-style == 1 ? 0 : 1;
+    property <float> isl: root.bar-style == 1 ? 1 : 0;
+    property <length> corner: root.bar-style == 2 ? 0px : Theme.radius;
+    animate solid, isl { duration: 380ms; easing: ease-in-out; }
+    animate corner { duration: 420ms; easing: cubic-bezier(0.34, 1.2, 0.64, 1); }
+
     panel := Rectangle {
-        border-radius: Theme.radius;
-        background: Theme.surface.with-alpha(Theme.surface-opacity);
-        border-width: 1px;
-        border-color: Theme.outline-variant.with-alpha(0.5);
+        y: root.away ? -root.height - 4px : 0px;
+        animate y { duration: 420ms; easing: cubic-bezier(0.34, 1.15, 0.64, 1); }
+        border-radius: root.corner;
+        background: Theme.surface.with-alpha(Theme.surface-opacity * root.solid);
+        border-width: root.bar-style == 0 ? 1px : 0px;
+        border-color: Theme.outline-variant.with-alpha(0.5 * root.solid);
         animate background, border-color { duration: Motion.colour; easing: ease-in-out; }
 
+        // Edge style: a hairline along the bottom instead of a full outline.
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: Theme.outline-variant.with-alpha(root.bar-style == 2 ? 0.6 : 0);
+            animate background { duration: 300ms; }
+        }
+
+        // Islands: each group sits on its own pill, sized to its content.
+        Island { x: 0; width: left-group.width + 12px; amount: root.isl; height: parent.height; }
+        Island { x: centre-group.x - 10px; width: centre-group.width + 20px; amount: root.isl; height: parent.height; }
+        Island { x: right-group.x - 6px; width: right-group.width + 12px; amount: root.isl; height: parent.height; }
+
         // ---- left: logo + desktop pills --------------------------------------------
-        HorizontalLayout {
+        left-group := HorizontalLayout {
             x: 6px;
             width: self.preferred-width;
             spacing: 10px;
@@ -109,7 +145,7 @@ export component BarWindow inherits Window {
         }
 
         // ---- centre: stacked clock ---------------------------------------------------
-        VerticalLayout {
+        centre-group := VerticalLayout {
             x: (parent.width - self.width) / 2;
             width: 160px;
             alignment: center;
@@ -133,7 +169,7 @@ export component BarWindow inherits Window {
         }
 
         // ---- right: media, stats, volume, battery, power ------------------------------
-        HorizontalLayout {
+        right-group := HorizontalLayout {
             x: parent.width - self.width - 6px;
             width: self.preferred-width;
             spacing: 6px;

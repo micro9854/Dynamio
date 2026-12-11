@@ -114,6 +114,15 @@ pub fn activate(h: isize) {
     }
 }
 
+/// Cursor position in physical screen pixels.
+pub fn cursor_pos() -> (i32, i32) {
+    let mut p = windows::Win32::Foundation::POINT::default();
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p);
+    }
+    (p.x, p.y)
+}
+
 pub fn is_minimized(h: isize) -> bool {
     unsafe { IsIconic(hwnd(h)).as_bool() }
 }

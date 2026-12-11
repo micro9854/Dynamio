@@ -8,7 +8,7 @@ pub mod palette;
 pub mod telemetry;
 pub mod visualizer;
 
-use dynamio_core::{config::Config, hotkey::Hotkey, HotkeyAction, ServiceEvent, Sink};
+use dynamio_core::{config::{Config, TaskbarMode}, hotkey::Hotkey, HotkeyAction, ServiceEvent, Sink};
 use dynamio_win::hotkey::HotkeyThread;
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
@@ -37,8 +37,8 @@ impl Services {
         if let Some(dir) = cfg_path.parent() {
             dynamio_win::taskbar::init(&dir.join(".taskbar-hidden"));
         }
-        if dock_settings.hide_taskbar {
-            dynamio_win::taskbar::hide();
+        if cfg.dock.enabled {
+            dynamio_win::taskbar::apply(dock_settings.taskbar);
         } else {
             dynamio_win::taskbar::restore_if_needed();
         }
@@ -153,7 +153,11 @@ fn dock_settings(cfg: &Config) -> dock::Settings {
     dock::Settings {
         pinned: cfg.dock.pinned.clone(),
         icon_px: cfg.dock.icon_size.clamp(16, 128),
-        hide_taskbar: cfg.dock.enabled && cfg.dock.hide_windows_taskbar,
+        // Without the dock, never hide the taskbar completely.
+        taskbar: match (cfg.dock.enabled, cfg.dock.windows_taskbar) {
+            (false, TaskbarMode::Hidden) => TaskbarMode::Visible,
+            (_, m) => m,
+        },
     }
 }
 

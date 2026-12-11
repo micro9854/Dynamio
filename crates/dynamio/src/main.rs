@@ -28,6 +28,10 @@ fn main() -> anyhow::Result<()> {
     }));
 
     app::App::install(cfg, cfg_path, bar, drawer, dock)?;
+    // The hook is called on this (UI) thread's message loop. winit registers raw keyboard
+    // input once the loop is running, which silences the hook, so undo that shortly after.
+    dynamio_win::winkey::start(app::on_win_tap);
+    slint::Timer::single_shot(std::time::Duration::from_millis(300), dynamio_win::winkey::drop_raw_keyboard);
     slint::run_event_loop_until_quit()?;
     app::App::uninstall();
     Ok(())

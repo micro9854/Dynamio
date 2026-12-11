@@ -20,7 +20,13 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for design, crate layout and mi
   middle-click for a new window. The Windows taskbar is hidden while Dynamio runs and restored
   on quit (or on the next start, if Dynamio crashed). Bar and dock get out of the way for
   fullscreen games and video.
-* **Dashboard** (Win+Alt+Space), a panel that unfolds from the bar with three sliding pages:
+* **Bar styles**: *floating* (one rounded pill), *islands* (separate pills for each group) or
+  *edge* (full width, flush with the screen edge). Bar and dock can each auto-hide.
+* **Win key** opens the launcher (Win+key shortcuts still work). Turn it off in Settings.
+* **Settings page**: bar style, auto-hide, Windows taskbar (visible / auto-hide / hidden),
+  dock, theme, visualizer, Win key, and display resolution with a 15 s "keep or revert".
+  Changes are written to `config.toml` with your comments kept.
+* **Dashboard** (Win, or Win+Alt+Space), a panel that unfolds from the bar with three sliding pages:
   * **Launcher**: fuzzy search over your apps, Start Menu and built-in actions.
   * **Media**: an "orbit" around the album art with rings that pulse to the beat, info nodes,
     transport controls and a mirrored spectrum visualizer of whatever is playing.
@@ -36,7 +42,7 @@ cargo test --workspace
 
 | Input | Action |
 |---|---|
-| Win+Alt+Space | Toggle dashboard (Launcher page) |
+| Win (tap), Win+Alt+Space | Toggle dashboard (Launcher page) |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous page |
 | ↑ ↓ Tab, Enter | Pick and launch (Launcher) |
 | Space, ← → | Play/pause, previous/next (Media) |

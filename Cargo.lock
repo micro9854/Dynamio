@@ -1115,6 +1115,7 @@ dependencies = [
  "log",
  "slint",
  "slint-build",
+ "toml_edit",
 ]
 
 [[package]]

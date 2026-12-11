@@ -13,6 +13,7 @@ anyhow.workspace = true
 log.workspace = true
 env_logger.workspace = true
 slint.workspace = true
+toml_edit = "0.25.21"
 
 [build-dependencies]
 slint-build.workspace = true

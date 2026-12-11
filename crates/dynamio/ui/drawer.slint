@@ -1,5 +1,5 @@
 import { Theme, Motion } from "theme.slint";
-import { Glyph, StatPill, Slider, IconButton, Reveal, Spectrum, RadialGauge, Segmented, Tile, Node } from "components.slint";
+import { Glyph, StatPill, Slider, IconButton, Reveal, Spectrum, RadialGauge, Segmented, Tile, Node, ToggleRow, Caption } from "components.slint";
 
 export struct AppEntry {
     name: string,
@@ -529,7 +529,7 @@ component SystemPage inherits Rectangle {
                 HorizontalLayout {
                     spacing: 10px;
                     Tile { glyph: "\u{E72E}"; label: "Lock"; clicked => { root.action("lock"); } }
-                    Tile { glyph: "\u{E713}"; label: "Settings"; clicked => { root.action("settings"); } }
+                    Tile { glyph: "\u{E713}"; label: "Windows Settings"; clicked => { root.action("settings"); } }
                     Tile { glyph: "\u{E790}"; label: "New palette"; clicked => { root.action("palette"); } }
                 }
                 HorizontalLayout {
@@ -540,6 +540,228 @@ component SystemPage inherits Rectangle {
                 }
             }
         }
+    }
+}
+
+// ===================================================================================
+// Page 3: settings (written straight back to config.toml)
+// ===================================================================================
+component SettingsPage inherits Rectangle {
+    in property <bool> shown;
+    in property <int> bar-style;
+    in property <bool> bar-autohide;
+    in property <bool> seconds;
+    in property <int> taskbar;
+    in property <bool> dock;
+    in property <bool> dock-autohide;
+    in property <int> theme-mode;
+    in property <bool> visualizer;
+    in property <bool> winkey;
+    in property <[string]> modes;
+    in-out property <int> mode-index;
+    in property <string> mode-current;
+    in property <bool> mode-pending;
+    in property <int> mode-countdown;
+
+    callback setting(string, int);
+    callback display-apply(int);
+    callback display-keep();
+    callback display-revert();
+
+    VerticalLayout {
+        spacing: 16px;
+
+        Reveal {
+            shown: root.shown;
+            order: 0;
+            height: 170px;
+            HorizontalLayout {
+                spacing: 16px;
+                VerticalLayout {
+                    spacing: 8px;
+                    Caption { text: "BAR"; }
+                    Segmented {
+                        height: 40px;
+                        current: root.bar-style;
+                        items: [{ glyph: "", label: "Floating" }, { glyph: "", label: "Islands" }, { glyph: "", label: "Edge" }];
+                        picked(i) => { root.setting("bar.style", i); }
+                    }
+                    ToggleRow {
+                        label: "Auto-hide bar";
+                        hint: "Reveal by touching the top edge";
+                        on: root.bar-autohide;
+                        toggled(v) => { root.setting("bar.auto_hide", v ? 1 : 0); }
+                    }
+                    ToggleRow {
+                        label: "Show seconds";
+                        on: root.seconds;
+                        toggled(v) => { root.setting("bar.show_seconds", v ? 1 : 0); }
+                    }
+                }
+                VerticalLayout {
+                    spacing: 8px;
+                    Caption { text: "WINDOWS TASKBAR & DOCK"; }
+                    Segmented {
+                        height: 40px;
+                        current: root.taskbar;
+                        items: [{ glyph: "", label: "Visible" }, { glyph: "", label: "Auto-hide" }, { glyph: "", label: "Hidden" }];
+                        picked(i) => { root.setting("dock.windows_taskbar", i); }
+                    }
+                    ToggleRow {
+                        label: "Show dock";
+                        on: root.dock;
+                        toggled(v) => { root.setting("dock.enabled", v ? 1 : 0); }
+                    }
+                    ToggleRow {
+                        label: "Auto-hide dock";
+                        hint: "Reveal by touching the bottom edge";
+                        on: root.dock-autohide;
+                        toggled(v) => { root.setting("dock.auto_hide", v ? 1 : 0); }
+                    }
+                }
+            }
+        }
+
+        Reveal {
+            shown: root.shown;
+            order: 1;
+            height: 116px;
+            HorizontalLayout {
+                spacing: 16px;
+                VerticalLayout {
+                    spacing: 8px;
+                    Caption { text: "THEME"; }
+                    Segmented {
+                        height: 40px;
+                        current: root.theme-mode;
+                        items: [{ glyph: "", label: "Auto" }, { glyph: "", label: "Dark" }, { glyph: "", label: "Light" }];
+                        picked(i) => { root.setting("appearance.mode", i); }
+                    }
+                    ToggleRow {
+                        label: "Audio visualizer";
+                        on: root.visualizer;
+                        toggled(v) => { root.setting("visualizer.enabled", v ? 1 : 0); }
+                    }
+                }
+                VerticalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Caption { text: "KEYBOARD"; }
+                    ToggleRow {
+                        label: "Win key opens launcher";
+                        hint: "Tap Win alone. Win + key shortcuts still work";
+                        on: root.winkey;
+                        toggled(v) => { root.setting("general.win_key_opens_launcher", v ? 1 : 0); }
+                    }
+                }
+            }
+        }
+
+        Reveal {
+            shown: root.shown;
+            order: 2;
+            height: 82px;
+            VerticalLayout {
+                spacing: 8px;
+                Caption { text: "DISPLAY"; }
+                Rectangle {
+                    height: 56px;
+                    border-radius: 18px;
+                    background: root.mode-pending ? Theme.primary-container : Theme.surface-container;
+                    animate background { duration: 260ms; }
+
+                    // Browse modes.
+                    HorizontalLayout {
+                        visible: !root.mode-pending;
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 8px;
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            glyph: "\u{E76B}";
+                            clicked => { root.mode-index = Math.mod(root.mode-index - 1 + root.modes.length, max(1, root.modes.length)); }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            Text {
+                                text: root.modes.length > 0 ? root.modes[root.mode-index] : "No modes";
+                                horizontal-alignment: center;
+                                font-size: 14px;
+                                font-weight: 700;
+                                color: Theme.on-surface;
+                            }
+                            Text {
+                                text: root.modes.length > 0 && root.modes[root.mode-index] == root.mode-current ? "Current" : "Current: " + root.mode-current;
+                                horizontal-alignment: center;
+                                font-size: 10px;
+                                color: Theme.on-surface-variant;
+                            }
+                        }
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            glyph: "\u{E76C}";
+                            clicked => { root.mode-index = Math.mod(root.mode-index + 1, max(1, root.modes.length)); }
+                        }
+                        Rectangle {
+                            property <bool> same: root.modes.length == 0 || root.modes[root.mode-index] == root.mode-current;
+                            width: 92px;
+                            height: 36px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 18px;
+                            background: self.same ? Theme.surface-container-high : (aa.has-hover ? Theme.primary.brighter(0.15) : Theme.primary);
+                            animate background { duration: 200ms; }
+                            Text {
+                                text: "Apply";
+                                font-size: 13px;
+                                font-weight: 700;
+                                color: parent.same ? Theme.on-surface-variant : Theme.on-primary;
+                            }
+                            aa := TouchArea {
+                                enabled: !parent.same;
+                                mouse-cursor: pointer;
+                                clicked => { root.display-apply(root.mode-index); }
+                            }
+                        }
+                    }
+
+                    // Keep / revert after a change.
+                    HorizontalLayout {
+                        visible: root.mode-pending;
+                        padding-left: 18px;
+                        padding-right: 10px;
+                        spacing: 8px;
+                        Text {
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                            text: "Keep this resolution?  Reverting in " + root.mode-countdown + " s";
+                            font-size: 13px;
+                            font-weight: 600;
+                            color: Theme.on-primary-container;
+                        }
+                        Rectangle {
+                            width: 80px;
+                            height: 36px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 18px;
+                            background: Theme.primary;
+                            Text { text: "Keep"; font-size: 13px; font-weight: 700; color: Theme.on-primary; }
+                            TouchArea { mouse-cursor: pointer; clicked => { root.display-keep(); } }
+                        }
+                        Rectangle {
+                            width: 80px;
+                            height: 36px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 18px;
+                            background: Theme.surface.with-alpha(0.5);
+                            Text { text: "Revert"; font-size: 13px; font-weight: 600; color: Theme.on-surface; }
+                            TouchArea { mouse-cursor: pointer; clicked => { root.display-revert(); } }
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
     }
 }
 
@@ -598,6 +820,26 @@ export component DrawerWindow inherits Window {
     callback media-next();
     callback action(string);
 
+    // Settings page.
+    in property <int> s-bar-style;
+    in property <bool> s-bar-autohide;
+    in property <bool> s-seconds;
+    in property <int> s-taskbar;
+    in property <bool> s-dock;
+    in property <bool> s-dock-autohide;
+    in property <int> s-theme;
+    in property <bool> s-visualizer;
+    in property <bool> s-winkey;
+    in property <[string]> display-modes;
+    in-out property <int> display-index;
+    in property <string> display-current;
+    in property <bool> display-pending;
+    in property <int> display-countdown;
+    callback setting(string, int);
+    callback display-apply(int);
+    callback display-keep();
+    callback display-revert();
+
     /// Puts keyboard focus where the current page wants it.
     public function focus-page() {
         if (root.tab == 0) {
@@ -639,7 +881,7 @@ export component DrawerWindow inherits Window {
             capture-key-pressed(event) => {
                 if (event.text == Key.Escape) { root.close-requested(); return accept; }
                 if (event.text == Key.Tab && event.modifiers.control) {
-                    root.tab-picked(Math.mod(root.tab + (event.modifiers.shift ? 2 : 1), 3));
+                    root.tab-picked(Math.mod(root.tab + (event.modifiers.shift ? 3 : 1), 4));
                     return accept;
                 }
                 if (root.tab == 0) {
@@ -717,6 +959,31 @@ export component DrawerWindow inherits Window {
                         toggle-mute => { root.toggle-mute(); }
                         action(a) => { root.action(a); }
                     }
+                    SettingsPage {
+                        x: (3 - root.tab) * (parent.width + 40px);
+                        opacity: root.tab == 3 ? 1 : 0;
+                        animate x { duration: 520ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                        animate opacity { duration: 260ms; }
+                        shown: root.open && root.tab == 3;
+                        bar-style: root.s-bar-style;
+                        bar-autohide: root.s-bar-autohide;
+                        seconds: root.s-seconds;
+                        taskbar: root.s-taskbar;
+                        dock: root.s-dock;
+                        dock-autohide: root.s-dock-autohide;
+                        theme-mode: root.s-theme;
+                        visualizer: root.s-visualizer;
+                        winkey: root.s-winkey;
+                        modes: root.display-modes;
+                        mode-index <=> root.display-index;
+                        mode-current: root.display-current;
+                        mode-pending: root.display-pending;
+                        mode-countdown: root.display-countdown;
+                        setting(k, v) => { root.setting(k, v); }
+                        display-apply(i) => { root.display-apply(i); }
+                        display-keep => { root.display-keep(); }
+                        display-revert => { root.display-revert(); }
+                    }
                 }
 
                 if root.status != "": Text {
@@ -739,6 +1006,7 @@ export component DrawerWindow inherits Window {
                                 { glyph: "\u{E721}", label: "Launcher" },
                                 { glyph: "\u{E8D6}", label: "Media" },
                                 { glyph: "\u{E9D9}", label: "System" },
+                                { glyph: "\u{E713}", label: "Settings" },
                             ];
                             picked(i) => { root.tab-picked(i); }
                         }

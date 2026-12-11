@@ -365,3 +365,63 @@ export component Node inherits Rectangle {
     }
     ta := TouchArea { }
 }
+
+// Label + springy switch. The whole row is clickable.
+export component ToggleRow inherits Rectangle {
+    in property <string> label;
+    in property <string> hint;
+    in property <bool> on;
+    callback toggled(bool);
+
+    height: 44px;
+    border-radius: 14px;
+    background: ta.has-hover ? Theme.surface-container-high : Theme.surface-container;
+    animate background { duration: Motion.fast; }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 10px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 0px;
+            Text { text: root.label; font-size: 13px; font-weight: 600; color: Theme.on-surface; overflow: elide; }
+            if root.hint != "": Text { text: root.hint; font-size: 10px; color: Theme.on-surface-variant; overflow: elide; }
+        }
+        Rectangle {
+            width: 42px;
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: 24px;
+                border-radius: 12px;
+                background: root.on ? Theme.primary : Theme.surface-container-high;
+                border-width: root.on ? 0px : 2px;
+                border-color: Theme.outline;
+                animate background { duration: 220ms; }
+                Rectangle {
+                    property <length> d: root.on ? 16px : (ta.pressed ? 16px : 12px);
+                    width: self.d;
+                    height: self.d;
+                    border-radius: self.d / 2;
+                    x: root.on ? parent.width - self.d - 4px : 6px;
+                    y: (parent.height - self.height) / 2;
+                    background: root.on ? Theme.on-primary : Theme.outline;
+                    animate x { duration: 420ms; easing: cubic-bezier(0.34, 1.45, 0.64, 1); }
+                    animate width, height, background { duration: 200ms; }
+                }
+            }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(!root.on); }
+    }
+}
+
+// Small uppercase section caption.
+export component Caption inherits Text {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    color: Theme.on-surface-variant;
+}

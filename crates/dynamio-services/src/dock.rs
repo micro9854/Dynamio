@@ -1,7 +1,7 @@
 //! Dock model: pinned apps + running windows grouped per executable, focus state,
 //! fullscreen detection, and keeping the Windows taskbar hidden.
 
-use dynamio_core::config::AppSpec;
+use dynamio_core::config::{AppSpec, TaskbarMode};
 use dynamio_core::{ArtImage, DockItem, ServiceEvent, Sink};
 use dynamio_win::{apps, icons, shell, taskbar};
 use std::collections::HashMap;
@@ -22,7 +22,7 @@ pub enum Cmd {
 pub struct Settings {
     pub pinned: Vec<AppSpec>,
     pub icon_px: u32,
-    pub hide_taskbar: bool,
+    pub taskbar: TaskbarMode,
 }
 
 struct Group {
@@ -76,8 +76,8 @@ pub fn spawn(settings: Settings, sink: Sink) -> Sender<Cmd> {
                             icon_cache.clear();
                             last_items = None;
                         }
-                        if s.hide_taskbar != settings.hide_taskbar {
-                            if s.hide_taskbar { taskbar::hide() } else { taskbar::show() }
+                        if s.taskbar != settings.taskbar {
+                            taskbar::apply(s.taskbar);
                         }
                         settings = s;
                     }
@@ -86,7 +86,7 @@ pub fn spawn(settings: Settings, sink: Sink) -> Sender<Cmd> {
                 }
                 wait = Duration::from_millis(350);
 
-                if settings.hide_taskbar {
+                if settings.taskbar == TaskbarMode::Hidden {
                     taskbar::keep_hidden();
                 }
                 let fs = apps::foreground_is_fullscreen(me);

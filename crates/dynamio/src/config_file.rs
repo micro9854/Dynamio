@@ -10,6 +10,18 @@ pub fn resolve_path() -> PathBuf {
     base.join("Dynamio").join("config.toml")
 }
 
+/// Sets `section.key = value` in the config file, keeping the user's comments and layout.
+pub fn set(path: &Path, section: &str, key: &str, value: impl Into<toml_edit::Value>) -> anyhow::Result<()> {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let mut doc: toml_edit::DocumentMut = text.parse()?;
+    if !doc.contains_table(section) {
+        doc[section] = toml_edit::table();
+    }
+    doc[section][key] = toml_edit::value(value);
+    std::fs::write(path, doc.to_string())?;
+    Ok(())
+}
+
 /// Loads the config, writing the commented default file on first run.
 /// A broken file is reported and the defaults are used, so the shell always starts.
 pub fn load_or_create(path: &Path) -> Config {

@@ -4,6 +4,7 @@
 //! auto-hide state is saved to a marker file first, so if Dynamio is ever killed without
 //! cleaning up, the next start (or `restore_if_needed`) puts things back.
 
+use dynamio_core::config::TaskbarMode;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use windows::core::w;
@@ -67,16 +68,47 @@ pub fn restore_if_needed() {
     }
 }
 
-pub fn hide() {
+fn save_original() {
     if let Some(m) = marker() {
         if !m.exists() {
             let _ = std::fs::write(&m, get_state().to_string());
         }
     }
-    set_state(get_state() | ABS_AUTOHIDE);
-    keep_hidden();
 }
 
+/// Puts the taskbar in `mode`. The user's original state is saved first so `show`
+/// (called on quit) can always put it back.
+pub fn apply(mode: TaskbarMode) {
+    save_original();
+    match mode {
+        TaskbarMode::Visible => {
+            set_state(get_state() & !ABS_AUTOHIDE);
+            show_windows();
+        }
+        TaskbarMode::AutoHide => {
+            set_state(get_state() | ABS_AUTOHIDE);
+            show_windows();
+        }
+        TaskbarMode::Hidden => {
+            set_state(get_state() | ABS_AUTOHIDE);
+            keep_hidden();
+        }
+    }
+}
+
+pub fn hide() {
+    apply(TaskbarMode::Hidden);
+}
+
+fn show_windows() {
+    for h in taskbars() {
+        unsafe {
+            if !IsWindowVisible(h).as_bool() {
+                let _ = ShowWindow(h, SW_SHOWNA);
+            }
+        }
+    }
+}
 /// Re-hides the taskbar if Explorer brought it back (it does on some shell events).
 pub fn keep_hidden() {
     for h in taskbars() {

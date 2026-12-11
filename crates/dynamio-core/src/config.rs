@@ -23,8 +23,10 @@ pub struct Config {
 #[serde(default)]
 pub struct DockConfig {
     pub enabled: bool,
-    /// Hide the Windows taskbar while Dynamio runs (restored on quit).
-    pub hide_windows_taskbar: bool,
+    /// What to do with the Windows taskbar while Dynamio runs (restored on quit).
+    pub windows_taskbar: TaskbarMode,
+    /// Slide away until the mouse touches the bottom edge.
+    pub auto_hide: bool,
     /// Keep maximized windows from going under the dock.
     pub reserve_space: bool,
     pub icon_size: u32,
@@ -35,7 +37,8 @@ impl Default for DockConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            hide_windows_taskbar: true,
+            windows_taskbar: TaskbarMode::Hidden,
+            auto_hide: false,
             reserve_space: true,
             icon_size: 44,
             pinned: vec![AppSpec {
@@ -74,11 +77,13 @@ impl Config {
 #[serde(default)]
 pub struct General {
     pub hotkey: String,
+    /// Tapping the Windows key on its own opens the launcher instead of Start.
+    pub win_key_opens_launcher: bool,
 }
 
 impl Default for General {
     fn default() -> Self {
-        Self { hotkey: "Win+Alt+Space".into() }
+        Self { hotkey: "Win+Alt+Space".into(), win_key_opens_launcher: true }
     }
 }
 
@@ -144,6 +149,33 @@ pub struct BarConfig {
     pub show_desktops: bool,
     pub show_media: bool,
     pub show_seconds: bool,
+    pub style: BarStyle,
+    /// Slide away until the mouse touches the top edge (gives the space back to apps).
+    pub auto_hide: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BarStyle {
+    /// One rounded pill with a margin around it.
+    #[default]
+    Floating,
+    /// Separate pills for the left, centre and right groups.
+    Islands,
+    /// Full width, flush with the screen edge, square corners.
+    Edge,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TaskbarMode {
+    /// The normal Windows taskbar.
+    Visible,
+    /// Windows taskbar with auto-hide on.
+    AutoHide,
+    /// Hidden completely; the dock replaces it.
+    #[default]
+    Hidden,
 }
 
 impl Default for BarConfig {
@@ -157,6 +189,8 @@ impl Default for BarConfig {
             show_desktops: true,
             show_media: true,
             show_seconds: true,
+            style: BarStyle::Floating,
+            auto_hide: false,
         }
     }
 }
