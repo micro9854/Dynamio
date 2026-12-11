@@ -3,6 +3,10 @@
 A wallpaper-themed desktop shell overlay for Windows 10/11, written in Rust + Slint,
 inspired by Quickshell rices like Caelestia.
 
+[![Watch the Dynamio trailer (20 s)](docs/screenshots/ad-poster.jpg)](docs/dynamio-ad.mp4)
+
+*Click the image to watch the 20-second trailer.*
+
 ![Media page](docs/screenshots/media.jpg)
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for design, crate layout and milestones.
@@ -34,8 +38,15 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for design, crate layout and mi
 
 ## Install
 
-Download `Dynamio-Setup-<version>.exe` from the
-[Releases](../../releases) page and run it. It installs for your user only (no admin prompt) into
+1. Open the [Releases](../../releases) page and download `Dynamio-Setup-<version>.exe`.
+2. Run it. Windows SmartScreen may warn that the app is unrecognised (the installer isn't
+   code-signed yet): click **More info**, then **Run anyway**.
+3. Leave **Start Dynamio when I sign in** ticked if you want it at every sign-in, and finish.
+4. Dynamio starts: tap **Win** for the launcher, **Win+Alt+W** for wallpapers.
+
+To remove it, use Settings > Apps > Installed apps > Dynamio > Uninstall.
+
+The installer It installs for your user only (no admin prompt) into
 `%LOCALAPPDATA%\Programs\Dynamio`, can start Dynamio when you sign in, and its uninstaller quits
 Dynamio cleanly so the Windows taskbar comes back. A portable zip is attached too.
 
