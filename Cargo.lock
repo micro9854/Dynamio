@@ -1112,6 +1112,7 @@ dependencies = [
  "dynamio-services",
  "dynamio-win",
  "env_logger",
+ "image",
  "log",
  "slint",
  "slint-build",

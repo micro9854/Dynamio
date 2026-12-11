@@ -10,6 +10,7 @@ dynamio-core.workspace = true
 dynamio-win.workspace = true
 dynamio-services.workspace = true
 anyhow.workspace = true
+image.workspace = true
 log.workspace = true
 env_logger.workspace = true
 slint.workspace = true

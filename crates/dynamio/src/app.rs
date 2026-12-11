@@ -2,6 +2,7 @@
 //! (via `invoke_from_event_loop`) and UI callbacks (via `defer`) can reach it.
 
 use crate::launcher::{self, Action, Builtin, Entry};
+use crate::wipe;
 use crate::{AppEntry, BarWindow, TrayEntry, DockEntry, DockWindow, DrawerWindow, MenuItem, MenuWindow, Theme, TransitionWindow, WallCard, WallpaperWindow};
 use dynamio_core::WallThumb;
 use dynamio_services::wallpapers::CardSize;
@@ -73,8 +74,12 @@ pub struct App {
     tray_model: Rc<VecModel<TrayEntry>>,
     menu: MenuWindow,
     transition: TransitionWindow,
-    /// Wallpaper waiting for the diamonds to cover the screen.
-    transition_pending: Option<PathBuf>,
+    wipe: Wipe,
+    /// Screen-fitted pictures ready to wipe to (the last couple picked or highlighted).
+    wipe_cache: Vec<Arc<wipe::Picture>>,
+    wipe_loading: Vec<PathBuf>,
+    /// Picked while a wipe was running; goes next.
+    wipe_queued: Option<PathBuf>,
     transition_styled: bool,
     transition_timer: Timer,
     menu_actions: Vec<MenuAction>,
@@ -174,7 +179,10 @@ impl App {
             tray_model,
             menu,
             transition,
-            transition_pending: None,
+            wipe: Wipe::Idle,
+            wipe_cache: Vec::new(),
+            wipe_loading: Vec::new(),
+            wipe_queued: None,
             transition_styled: false,
             transition_timer: Timer::default(),
             menu_actions: Vec::new(),
@@ -388,8 +396,11 @@ impl App {
             }
             ServiceEvent::Wallpaper(p) => {
                 log::info!("wallpaper: {:?}", p);
-                if self.transition.get_covered() && self.transition_pending.is_none() {
-                    self.transition_reveal();
+                if matches!(self.wipe, Wipe::Holding) {
+                    // Give Explorer a moment to paint it before the overlay goes.
+                    self.transition_timer.start(TimerMode::SingleShot, Duration::from_millis(400), || {
+                        with_app(|a| a.wipe_finish())
+                    });
                 }
                 if p.is_some() && p != self.wall_current {
                     self.wall_current = p;
@@ -577,6 +588,15 @@ impl App {
         let find = |p: &PathBuf| self.wall_visible.iter().position(|&i| same_path(&self.wall_files[i], p));
         let sel = keep.as_ref().and_then(find).or_else(|| self.wall_current.as_ref().and_then(find)).unwrap_or(0);
         self.walls.set_selected(sel as i32);
+        self.wall_prefetch(sel as i32);
+    }
+
+    /// Get the highlighted wallpaper ready so picking it starts the wipe at once.
+    fn wall_prefetch(&mut self, i: i32) {
+        if let Some(&idx) = self.wall_visible.get(i.max(0) as usize) {
+            let path = self.wall_files[idx].clone();
+            self.wipe_prefetch(&path);
+        }
     }
 
     fn wall_refresh_rows(&mut self) {
@@ -590,6 +610,7 @@ impl App {
         let n = self.wall_visible.len() as i32;
         if n > 0 {
             self.walls.set_selected(i.clamp(0, n - 1));
+            self.wall_prefetch(i.clamp(0, n - 1));
         }
     }
 
@@ -605,55 +626,139 @@ impl App {
 
     // ---- wallpaper transition ------------------------------------------------------------
 
-    /// Diamond wipe: cover the desktop, swap the wallpaper underneath, then uncover.
+    /// Wipe to a new wallpaper: the picture closes in over the desktop, then the real
+    /// wallpaper is switched underneath it and the overlay goes away.
     fn transition_to(&mut self, path: PathBuf) {
-        let t = &self.transition;
-        if self.transition_pending.is_some() || t.get_covered() {
-            // Already mid-transition: just swap the target.
-            self.transition_pending = Some(path);
-            return;
-        }
         if !self.transition_styled {
-            // Window not ready (or styling failed): change the wallpaper without the wipe.
+            // Overlay not ready (or styling failed): change the wallpaper without the wipe.
             self.services.wallpaper_apply(path);
             return;
         }
-        self.place_transition();
-        win::place_above_desktop(&t.window().window_handle());
-        self.transition_pending = Some(path);
-        // Start growing once the window exists; swap when the farthest diamond has landed.
-        let cover = Duration::from_millis((t.get_grow_time() + t.get_spread_time()).max(0) as u64 + 60);
-        Timer::single_shot(Duration::from_millis(30), || with_app(|a| a.transition.set_covered(true)));
-        self.transition_timer.start(TimerMode::SingleShot, cover + Duration::from_millis(30), || {
+        match &self.wipe {
+            Wipe::Idle | Wipe::Loading(_) => {}
+            Wipe::Running { .. } | Wipe::Holding => {
+                self.wipe_queued = Some(path);
+                return;
+            }
+        }
+        if let Some(pic) = self.wipe_cache.iter().find(|p| same_path(&p.path, &path)).cloned() {
+            self.wipe_start(pic);
+            return;
+        }
+        self.wipe = Wipe::Loading(path.clone());
+        self.wipe_prefetch(&path);
+        // A slow decode shouldn't hold the change up for long.
+        self.transition_timer.start(TimerMode::SingleShot, Duration::from_millis(1500), || {
             with_app(|a| {
-                if let Some(p) = a.transition_pending.take() {
-                    // The palette service notices the change and re-themes everything;
-                    // its Wallpaper event (or the fallback below) starts the reveal.
+                if let Wipe::Loading(p) = std::mem::replace(&mut a.wipe, Wipe::Idle) {
+                    log::info!("wallpaper wipe: picture not ready; changing directly");
                     a.services.wallpaper_apply(p);
-                    a.transition_timer.start(TimerMode::SingleShot, Duration::from_millis(2500), || {
-                        with_app(|a| a.transition_reveal())
-                    });
                 }
             })
         });
     }
 
-    /// The new wallpaper is in place: shrink the diamonds away, then hide the window.
-    fn transition_reveal(&mut self) {
-        if !self.transition.get_covered() || self.transition_pending.is_some() {
+    /// Decodes and screen-fits a wallpaper in the background so the wipe can start at once.
+    fn wipe_prefetch(&mut self, path: &std::path::Path) {
+        if self.wipe_cache.iter().any(|p| same_path(&p.path, path)) || self.wipe_loading.iter().any(|p| same_path(p, path)) {
+            return;
+        }
+        self.wipe_loading.push(path.to_path_buf());
+        let m = monitor::primary_monitor();
+        let (w, h) = (m.full.w.max(1) as u32, m.full.h.max(1) as u32);
+        let path = path.to_path_buf();
+        std::thread::spawn(move || {
+            let started = Instant::now();
+            let res = wipe::Picture::load(&path, w, h).map(Arc::new);
+            log::debug!("wipe picture {} in {:?}", path.display(), started.elapsed());
+            let _ = slint::invoke_from_event_loop(move || with_app(|a| a.wipe_loaded(path, res)));
+        });
+    }
+
+    fn wipe_loaded(&mut self, path: PathBuf, res: anyhow::Result<Arc<wipe::Picture>>) {
+        self.wipe_loading.retain(|p| !same_path(p, &path));
+        let waiting = matches!(&self.wipe, Wipe::Loading(p) if same_path(p, &path));
+        match res {
+            Ok(pic) => {
+                self.wipe_cache.retain(|p| !same_path(&p.path, &path));
+                self.wipe_cache.push(pic.clone());
+                if self.wipe_cache.len() > 2 {
+                    self.wipe_cache.remove(0);
+                }
+                if waiting {
+                    self.wipe_start(pic);
+                }
+            }
+            Err(e) => {
+                log::warn!("wallpaper wipe: can't load {}: {e:#}", path.display());
+                if waiting {
+                    self.wipe = Wipe::Idle;
+                    self.transition_timer.stop();
+                    self.services.wallpaper_apply(path);
+                }
+            }
+        }
+    }
+
+    fn wipe_start(&mut self, pic: Arc<wipe::Picture>) {
+        self.place_transition();
+        let t = &self.transition;
+        win::place_above_desktop(&t.window().window_handle());
+        t.set_picture(pic.image());
+        self.wipe = Wipe::Running { pic, start: Instant::now() };
+        self.wipe_frame();
+        self.transition.set_active(true);
+        self.transition_timer.start(TimerMode::Repeated, Duration::from_millis(7), || with_app(|a| a.wipe_frame()));
+    }
+
+    fn wipe_frame(&mut self) {
+        const LENGTH: f32 = 0.68; // seconds
+        let Wipe::Running { pic, start } = &self.wipe else {
+            self.transition_timer.stop();
+            return;
+        };
+        let pic = pic.clone();
+        let t = start.elapsed().as_secs_f32() / LENGTH;
+        let tr = &self.transition;
+        if t >= 1.0 {
+            // Fully covered: show the plain picture, then switch the real wallpaper under it.
+            self.transition_timer.stop();
+            tr.set_top_clip(pic.h as f32);
+            tr.set_bottom_clip(pic.h as f32);
+            tr.set_strip_rows(0.0);
+            tr.set_top_strip(Image::default());
+            tr.set_bottom_strip(Image::default());
+            self.wipe = Wipe::Holding;
+            self.services.wallpaper_apply(pic.path.clone());
+            // Normally the Wallpaper event ends it sooner.
+            self.transition_timer.start(TimerMode::SingleShot, Duration::from_millis(3000), || {
+                with_app(|a| a.wipe_finish())
+            });
+            return;
+        }
+        let g = wipe::Geometry::at(wipe::ease(t), pic.h);
+        let (y_top, y_bot, rows) = g.strips();
+        tr.set_top_clip(y_top as f32);
+        tr.set_bottom_clip((y_bot + rows as i32) as f32);
+        tr.set_strip_rows(rows as f32);
+        tr.set_top_strip_y(y_top as f32);
+        tr.set_bottom_strip_y(y_bot as f32);
+        tr.set_top_strip(wipe::strip(&pic, &g, y_top, rows, true));
+        tr.set_bottom_strip(wipe::strip(&pic, &g, y_bot, rows, false));
+    }
+
+    /// The real wallpaper now matches the overlay: drop it.
+    fn wipe_finish(&mut self) {
+        if !matches!(self.wipe, Wipe::Holding) {
             return;
         }
         self.transition_timer.stop();
-        // A moment for Windows to paint the new wallpaper before we uncover it.
-        Timer::single_shot(Duration::from_millis(120), || {
-            with_app(|a| {
-                a.transition.set_covered(false);
-                let done = Duration::from_millis((a.transition.get_grow_time() + a.transition.get_spread_time()).max(0) as u64 + 80);
-                // The window stays up, fully transparent, so the next wipe starts without
-                // a blank first frame or stealing focus.
-                a.transition_timer.start(TimerMode::SingleShot, done, || {});
-            })
-        });
+        self.transition.set_active(false);
+        self.transition.set_picture(Image::default());
+        self.wipe = Wipe::Idle;
+        if let Some(next) = self.wipe_queued.take() {
+            self.transition_to(next);
+        }
     }
 
     fn place_transition(&self) {
@@ -1750,6 +1855,15 @@ fn same_path(a: &std::path::Path, b: &std::path::Path) -> bool {
 
 fn to_image(a: &ArtImage) -> Image {
     Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&a.rgba, a.width, a.height))
+}
+
+enum Wipe {
+    Idle,
+    /// Waiting for the picture to be decoded.
+    Loading(PathBuf),
+    Running { pic: Arc<wipe::Picture>, start: Instant },
+    /// Fully covered; waiting for Windows to show the new wallpaper underneath.
+    Holding,
 }
 
 #[derive(Clone, Copy, Debug)]

@@ -4,6 +4,7 @@
 mod app;
 mod config_file;
 mod launcher;
+mod wipe;
 
 slint::include_modules!();
 
