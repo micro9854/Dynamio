@@ -1071,10 +1071,21 @@ impl App {
         if new_instance { self.services.dock_launch(key) } else { self.services.dock_click(key) }
     }
 
-    /// Games and fullscreen video get the whole screen: bar hides, dock slides away.
+    /// Over fullscreen apps the bar stays (unless `hide_in_fullscreen`) and the dock
+    /// slides away until the mouse touches the bottom edge.
     fn apply_fullscreen(&mut self, fs: bool) {
         self.fullscreen = fs;
-        self.sync_away();
+        if fs {
+            self.dock_reveal_until = Instant::now();
+            // The fullscreen window came to the front: put ours back above it.
+            if !self.bar_win_hidden {
+                win::raise_topmost(&self.bar.window().window_handle());
+            }
+            if !self.dock_win_hidden {
+                win::raise_topmost(&self.dock.window().window_handle());
+            }
+        }
+        self.update_edge_watch();
     }
 
     fn apply_dock_config(&mut self) {
@@ -1308,7 +1319,8 @@ impl App {
     // ---- auto-hide -------------------------------------------------------------------
 
     fn update_edge_watch(&mut self) {
-        let any = (self.cfg.bar.enabled && self.cfg.bar.auto_hide) || (self.cfg.dock.enabled && self.cfg.dock.auto_hide);
+        let any = (self.cfg.bar.enabled && self.cfg.bar.auto_hide)
+            || (self.cfg.dock.enabled && (self.cfg.dock.auto_hide || self.fullscreen));
         if any {
             if !self.edge_timer.running() {
                 self.edge_timer.start(TimerMode::Repeated, Duration::from_millis(60), || with_app(|a| a.edge_tick()));
@@ -1343,8 +1355,9 @@ impl App {
     /// window once it is out of view so it never blocks clicks.
     fn sync_away(&mut self) {
         let now = Instant::now();
-        let bar_away = self.fullscreen || (self.cfg.bar.auto_hide && now > self.bar_reveal_until);
-        let dock_away = self.fullscreen || (self.cfg.dock.auto_hide && now > self.dock_reveal_until);
+        let bar_away = (self.fullscreen && self.cfg.bar.hide_in_fullscreen)
+            || (self.cfg.bar.auto_hide && now > self.bar_reveal_until);
+        let dock_away = (self.cfg.dock.auto_hide || self.fullscreen) && now > self.dock_reveal_until;
 
         if self.cfg.bar.enabled {
             if bar_away != self.bar.get_away() {
@@ -1383,6 +1396,9 @@ impl App {
             if !dock_away && self.dock_win_hidden {
                 self.dock_win_hidden = false;
                 let _ = self.dock.show();
+                if self.fullscreen {
+                    win::raise_topmost(&self.dock.window().window_handle());
+                }
             }
         }
     }

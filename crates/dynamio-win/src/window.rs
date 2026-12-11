@@ -158,3 +158,11 @@ pub fn place_above_desktop(handle: &impl HasWindowHandle) {
         let _ = SetWindowPos(me, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 }
+
+/// Puts a topmost window back at the top of the topmost band (e.g. after a fullscreen
+/// window came to the front), without activating it.
+pub fn raise_topmost(handle: &impl HasWindowHandle) {
+    if let Ok(h) = hwnd_of(handle) {
+        let _ = unsafe { SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+    }
+}

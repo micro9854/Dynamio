@@ -175,6 +175,8 @@ pub struct BarConfig {
     pub style: BarStyle,
     /// Slide away until the mouse touches the top edge (gives the space back to apps).
     pub auto_hide: bool,
+    /// Slide away while a fullscreen app (game, video) is in front. Off: the bar stays.
+    pub hide_in_fullscreen: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -215,6 +217,7 @@ impl Default for BarConfig {
             tray: true,
             style: BarStyle::Floating,
             auto_hide: false,
+            hide_in_fullscreen: false,
         }
     }
 }

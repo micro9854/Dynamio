@@ -24,6 +24,7 @@ export_scheme = true       # write scheme.json next to this file for other apps
 enabled = true
 style = "floating"         # floating | islands | edge
 auto_hide = false          # slide away until the mouse touches the top edge
+hide_in_fullscreen = false # true: also slide away over fullscreen apps (the dock always does, until hovered)
 height = 44
 margin = 8
 click_through = false
