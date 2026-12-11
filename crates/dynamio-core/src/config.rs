@@ -15,6 +15,23 @@ pub struct Config {
     pub drawer: DrawerConfig,
     pub telemetry: TelemetryConfig,
     pub launcher: LauncherConfig,
+    pub visualizer: VisualizerConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VisualizerConfig {
+    /// Capture system audio (WASAPI loopback) for the spectrum + reactive rings.
+    pub enabled: bool,
+    pub bands: usize,
+    /// Tiny live meter next to the now-playing chip in the bar.
+    pub bar_meter: bool,
+}
+
+impl Default for VisualizerConfig {
+    fn default() -> Self {
+        Self { enabled: true, bands: 36, bar_meter: true }
+    }
 }
 
 impl Config {
@@ -92,11 +109,22 @@ pub struct BarConfig {
     pub height: u32,
     pub margin: u32,
     pub click_through: bool,
+    pub show_desktops: bool,
+    pub show_media: bool,
+    pub show_seconds: bool,
 }
 
 impl Default for BarConfig {
     fn default() -> Self {
-        Self { enabled: true, height: 40, margin: 8, click_through: false }
+        Self {
+            enabled: true,
+            height: 44,
+            margin: 8,
+            click_through: false,
+            show_desktops: true,
+            show_media: true,
+            show_seconds: true,
+        }
     }
 }
 
@@ -109,7 +137,7 @@ pub struct DrawerConfig {
 
 impl Default for DrawerConfig {
     fn default() -> Self {
-        Self { width: 620, height: 520 }
+        Self { width: 780, height: 600 }
     }
 }
 

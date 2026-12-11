@@ -25,6 +25,48 @@ pub struct AudioState {
     pub muted: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PowerState {
+    /// `None` on desktops without a battery.
+    pub battery: Option<u8>,
+    pub charging: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Desktops {
+    pub count: usize,
+    /// Zero-based index of the active virtual desktop.
+    pub current: usize,
+}
+
+/// Decoded RGBA album art.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtImage {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MediaState {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    /// Friendly name of the source app, e.g. "Spotify".
+    pub source: String,
+    pub playing: bool,
+    /// Seconds.
+    pub position: f64,
+    pub duration: f64,
+    pub art: Option<Arc<ArtImage>>,
+}
+
+impl MediaState {
+    pub fn is_empty(&self) -> bool {
+        self.title.is_empty() && self.artist.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HotkeyAction {
     ToggleDrawer,
@@ -48,6 +90,11 @@ pub enum ServiceEvent {
     Wallpaper(Option<PathBuf>),
     Stats(SystemStats),
     Audio(AudioState),
+    Power(PowerState),
+    Desktops(Desktops),
+    /// `None` when no media session exists.
+    Media(Option<Box<MediaState>>),
+    Spectrum(crate::spectrum::SpectrumFrame),
     ConfigReloaded(Box<Config>),
     ConfigError(String),
     Hotkey(HotkeyAction),

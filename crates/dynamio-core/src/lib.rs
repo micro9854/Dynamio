@@ -7,9 +7,12 @@ pub mod events;
 pub mod hotkey;
 pub mod launcher;
 pub mod palette;
+pub mod spectrum;
 pub mod theme;
 
 pub use color::{Oklab, Oklch, Rgb};
 pub use config::Config;
-pub use events::{AudioState, HotkeyAction, ServiceEvent, Sink, SystemStats};
+pub use events::{
+    ArtImage, AudioState, Desktops, HotkeyAction, MediaState, PowerState, ServiceEvent, Sink, SystemStats,
+};
 pub use theme::{ThemeMode, ThemeTokens};

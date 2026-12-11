@@ -4,10 +4,16 @@
 use crate::launcher::{self, Action, Builtin, Entry};
 use crate::{AppEntry, BarWindow, DrawerWindow, Theme};
 use dynamio_core::config::{Appearance, Backdrop, Config};
-use dynamio_core::{AudioState, HotkeyAction, Rgb, ServiceEvent, Sink, SystemStats, ThemeTokens};
-use dynamio_services::Services;
+use dynamio_core::spectrum::SpectrumFrame;
+use dynamio_core::{
+    AudioState, Desktops, HotkeyAction, MediaState, PowerState, Rgb, ServiceEvent, Sink, SystemStats, ThemeTokens,
+};
+use dynamio_services::{media::Cmd as MediaCmd, Services};
 use dynamio_win::{monitor, shell, time, window as win};
-use slint::{ComponentHandle, Model, ModelRc, PhysicalPosition, PhysicalSize, SharedString, Timer, TimerMode, VecModel};
+use slint::{
+    Color, ComponentHandle, Image, Model, ModelRc, PhysicalPosition, PhysicalSize, Rgba8Pixel, SharedPixelBuffer,
+    SharedString, Timer, TimerMode, VecModel,
+};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -36,6 +42,10 @@ fn defer(f: impl FnOnce(&mut App) + 'static) {
     Timer::single_shot(Duration::ZERO, move || with_app(f));
 }
 
+const TAB_LAUNCHER: i32 = 0;
+const TAB_MEDIA: i32 = 1;
+const BAR_METER_BANDS: [usize; 5] = [1, 4, 8, 13, 19];
+
 pub struct App {
     cfg: Config,
     cfg_path: PathBuf,
@@ -44,15 +54,23 @@ pub struct App {
     services: Services,
     theme: ThemeTokens,
     audio: AudioState,
+    desktops: Desktops,
+    media: Option<MediaState>,
+    art_id: usize,
     entries: Vec<Entry>,
     visible: Vec<usize>,
     model: Rc<VecModel<AppEntry>>,
+    spectrum: Rc<VecModel<f32>>,
+    meter: Rc<VecModel<f32>>,
+    swatches: Rc<VecModel<Color>>,
     selected: usize,
     drawer_open: bool,
+    drawer_was_foreground: bool,
     bar_styled: bool,
     drawer_styled: bool,
     close_timer: Timer,
     clock_timer: Timer,
+    focus_timer: Timer,
 }
 
 impl App {
@@ -61,8 +79,15 @@ impl App {
             let _ = slint::invoke_from_event_loop(move || with_app(|app| app.handle(ev)));
         });
         let services = Services::start(&cfg, cfg_path.clone(), sink);
+
         let model = Rc::new(VecModel::<AppEntry>::default());
+        let spectrum = Rc::new(VecModel::from(vec![0.0f32; cfg.visualizer.bands * 2]));
+        let meter = Rc::new(VecModel::from(vec![0.0f32; BAR_METER_BANDS.len()]));
+        let swatches = Rc::new(VecModel::<Color>::default());
         drawer.set_apps(ModelRc::from(model.clone()));
+        drawer.set_spectrum(ModelRc::from(spectrum.clone()));
+        drawer.set_swatches(ModelRc::from(swatches.clone()));
+        bar.set_meter(ModelRc::from(meter.clone()));
 
         let app = App {
             entries: launcher::build_entries(&cfg),
@@ -73,14 +98,22 @@ impl App {
             drawer,
             services,
             audio: AudioState::default(),
+            desktops: Desktops { count: 1, current: 0 },
+            media: None,
+            art_id: 0,
             visible: Vec::new(),
             model,
+            spectrum,
+            meter,
+            swatches,
             selected: 0,
             drawer_open: false,
+            drawer_was_foreground: false,
             bar_styled: false,
             drawer_styled: false,
             close_timer: Timer::default(),
             clock_timer: Timer::default(),
+            focus_timer: Timer::default(),
         };
         APP.with(|cell| *cell.borrow_mut() = Some(app));
         with_app(|app| {
@@ -98,34 +131,78 @@ impl App {
     }
 
     fn wire_callbacks(&self) {
-        self.bar.on_toggle_drawer(|| defer(|a| a.toggle_drawer()));
-        self.bar.on_toggle_mute(|| defer(|a| a.services.toggle_mute()));
-        self.bar.on_volume_step(|dir| {
+        let bar = &self.bar;
+        bar.on_open_dashboard(|tab| defer(move |a| a.toggle_drawer_at(tab)));
+        bar.on_switch_desktop(|i| defer(move |a| a.switch_desktop(i as usize)));
+        bar.on_media_toggle(|| defer(|a| a.services.media(MediaCmd::Toggle)));
+        bar.on_toggle_mute(|| defer(|a| a.services.toggle_mute()));
+        bar.on_volume_step(|dir| {
             defer(move |a| a.services.set_volume((a.audio.volume + dir as f32 * 0.04).clamp(0.0, 1.0)))
         });
 
-        self.drawer.on_query_edited(|q| defer(move |a| a.filter(&q)));
-        self.drawer.on_move_selection(|d| defer(move |a| a.move_selection(d)));
-        self.drawer.on_launch(|i| defer(move |a| a.activate(i as usize)));
-        self.drawer.on_submit(|| defer(|a| a.activate(a.selected)));
-        self.drawer.on_close_requested(|| defer(|a| a.close_drawer()));
-        self.drawer.on_set_volume(|v| defer(move |a| a.services.set_volume(v)));
-        self.drawer.on_toggle_mute(|| defer(|a| a.services.toggle_mute()));
+        let d = &self.drawer;
+        d.on_query_edited(|q| defer(move |a| a.filter(&q)));
+        d.on_move_selection(|n| defer(move |a| a.move_selection(n)));
+        d.on_launch(|i| defer(move |a| a.activate(i as usize)));
+        d.on_submit(|| defer(|a| a.activate(a.selected)));
+        d.on_close_requested(|| defer(|a| a.close_drawer()));
+        d.on_tab_picked(|t| defer(move |a| a.set_tab(t)));
+        d.on_set_volume(|v| defer(move |a| a.services.set_volume(v)));
+        d.on_toggle_mute(|| defer(|a| a.services.toggle_mute()));
+        d.on_media_prev(|| defer(|a| a.services.media(MediaCmd::Previous)));
+        d.on_media_toggle(|| defer(|a| a.services.media(MediaCmd::Toggle)));
+        d.on_media_next(|| defer(|a| a.services.media(MediaCmd::Next)));
+        d.on_action(|id| {
+            defer(move |a| {
+                let b = match id.as_str() {
+                    "lock" => Builtin::Lock,
+                    "settings" => Builtin::Settings,
+                    "palette" => Builtin::RefreshPalette,
+                    "config" => Builtin::OpenConfig,
+                    "reload" => Builtin::ReloadConfig,
+                    "quit" => Builtin::Quit,
+                    other => return log::warn!("unknown action {other}"),
+                };
+                a.close_drawer();
+                a.run_builtin(b);
+            })
+        });
     }
 
     fn start_clock(&self) {
         let tick = {
             let bar = self.bar.as_weak();
+            let drawer = self.drawer.as_weak();
+            let mut last = String::new();
             move || {
+                let t = time::now();
+                let seconds = with_seconds();
+                let clock = if seconds { format!("{}:{:02}", t.clock(), t.second) } else { t.clock() };
+                if clock == last {
+                    return;
+                }
+                last = clock.clone();
+                let date = t.date();
                 if let Some(bar) = bar.upgrade() {
-                    let t = time::now();
-                    bar.set_clock(t.clock().into());
-                    bar.set_date(t.date().into());
+                    bar.set_clock(clock.as_str().into());
+                    bar.set_date(date.as_str().into());
+                }
+                if let Some(d) = drawer.upgrade() {
+                    d.set_clock(t.clock().into());
+                    d.set_date(date.as_str().into());
+                    let greeting = match t.hour {
+                        5..=11 => "Good morning",
+                        12..=17 => "Good afternoon",
+                        _ => "Good evening",
+                    };
+                    d.set_greeting(greeting.into());
                 }
             }
         };
+        let mut tick = tick;
         tick();
-        self.clock_timer.start(TimerMode::Repeated, Duration::from_secs(1), tick);
+        // 250 ms keeps the seconds digit from visibly stuttering against the wall clock.
+        self.clock_timer.start(TimerMode::Repeated, Duration::from_millis(250), tick);
     }
 
     fn handle(&mut self, ev: ServiceEvent) {
@@ -147,9 +224,17 @@ impl App {
                 self.drawer.set_volume(a.volume);
                 self.drawer.set_muted(a.muted);
             }
+            ServiceEvent::Power(p) => self.apply_power(p),
+            ServiceEvent::Desktops(d) => {
+                self.desktops = d;
+                self.bar.set_desktop_count(d.count as i32);
+                self.bar.set_desktop_current(d.current as i32);
+            }
+            ServiceEvent::Media(m) => self.apply_media(m.map(|b| *b)),
+            ServiceEvent::Spectrum(f) => self.apply_spectrum(&f),
             ServiceEvent::ConfigReloaded(cfg) => self.apply_config(*cfg),
             ServiceEvent::ConfigError(e) => self.drawer.set_status(format!("Config error: {e}").into()),
-            ServiceEvent::Hotkey(HotkeyAction::ToggleDrawer) => self.toggle_drawer(),
+            ServiceEvent::Hotkey(HotkeyAction::ToggleDrawer) => self.toggle_drawer_at(TAB_LAUNCHER),
         }
     }
 
@@ -158,17 +243,29 @@ impl App {
     fn apply_theme(&self) {
         set_theme(&self.bar.global::<Theme>(), &self.theme, &self.cfg.appearance);
         set_theme(&self.drawer.global::<Theme>(), &self.theme, &self.cfg.appearance);
+        let t = &self.theme;
+        self.swatches.set_vec(
+            [t.primary, t.secondary, t.tertiary, t.primary_container, t.surface_container_high, t.on_surface]
+                .into_iter()
+                .map(color)
+                .collect::<Vec<_>>(),
+        );
     }
 
     fn apply_config(&mut self, cfg: Config) {
         self.services.reconfigure(&cfg, &self.cfg_path);
+        if cfg.visualizer.bands != self.cfg.visualizer.bands {
+            self.spectrum.set_vec(vec![0.0; cfg.visualizer.bands * 2]);
+        }
         self.cfg = cfg;
+        SHOW_SECONDS.with(|s| s.set(self.cfg.bar.show_seconds));
         self.drawer.set_status(SharedString::new());
         self.entries = launcher::build_entries(&self.cfg);
         self.filter(&self.drawer.get_query());
         self.apply_theme();
         self.apply_bar_config();
         self.restyle_windows();
+        self.update_visualizer();
     }
 
     fn apply_stats(&self, s: SystemStats) {
@@ -182,16 +279,100 @@ impl App {
         self.drawer.set_mem_label(label);
     }
 
+    fn apply_power(&self, p: PowerState) {
+        self.bar.set_has_battery(p.battery.is_some());
+        self.bar.set_battery(p.battery.unwrap_or(100) as i32);
+        self.bar.set_charging(p.charging);
+    }
+
+    fn apply_media(&mut self, m: Option<MediaState>) {
+        let active = m.is_some();
+        self.bar.set_media_active(active);
+        self.drawer.set_has_media(active);
+        if let Some(m) = &m {
+            let (b, d) = (&self.bar, &self.drawer);
+            b.set_media_title(m.title.as_str().into());
+            b.set_media_artist(m.artist.as_str().into());
+            b.set_media_playing(m.playing);
+            d.set_media_title(m.title.as_str().into());
+            d.set_media_artist(m.artist.as_str().into());
+            d.set_media_album(m.album.as_str().into());
+            d.set_media_source(m.source.as_str().into());
+            d.set_media_playing(m.playing);
+            d.set_media_progress(if m.duration > 0.0 { (m.position / m.duration) as f32 } else { 0.0 });
+            d.set_media_pos_label(fmt_time(m.position).into());
+            d.set_media_dur_label(fmt_time(m.duration).into());
+
+            // Only rebuild the image when the art actually changed.
+            let id = m.art.as_ref().map_or(0, |a| Arc::as_ptr(a) as usize);
+            if id != self.art_id {
+                self.art_id = id;
+                let img = m.art.as_ref().map(|a| {
+                    Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&a.rgba, a.width, a.height))
+                });
+                let has = img.is_some();
+                let img = img.unwrap_or_default();
+                b.set_media_art(img.clone());
+                b.set_media_has_art(has);
+                d.set_media_art(img);
+                d.set_media_has_art(has);
+            }
+        } else {
+            self.drawer.set_media_playing(false);
+            self.bar.set_media_playing(false);
+        }
+        self.media = m;
+        self.update_visualizer();
+    }
+
+    fn apply_spectrum(&self, f: &SpectrumFrame) {
+        // Mirror (bass in the middle) for the dashboard, a 5-bar digest for the bar.
+        let mut mirrored: Vec<f32> = f.bands.iter().rev().copied().collect();
+        mirrored.extend_from_slice(&f.bands);
+        if self.spectrum.row_count() == mirrored.len() {
+            for (i, v) in mirrored.into_iter().enumerate() {
+                self.spectrum.set_row_data(i, v);
+            }
+        } else {
+            self.spectrum.set_vec(mirrored);
+        }
+        for (slot, &band) in BAR_METER_BANDS.iter().enumerate() {
+            let v = f.bands.get(band.min(f.bands.len().saturating_sub(1))).copied().unwrap_or(0.0);
+            self.meter.set_row_data(slot, v);
+        }
+        self.drawer.set_level(f.level);
+    }
+
+    /// Capture audio only when something on screen is showing it.
+    fn update_visualizer(&mut self) {
+        let v = &self.cfg.visualizer;
+        let playing = self.media.as_ref().is_some_and(|m| m.playing);
+        let bar_needs = self.cfg.bar.enabled && self.cfg.bar.show_media && v.bar_meter && playing;
+        let drawer_needs = self.drawer_open && self.drawer.get_tab() == TAB_MEDIA;
+        self.services.set_visualizer_active(v.enabled && (bar_needs || drawer_needs));
+    }
+
+    fn switch_desktop(&mut self, to: usize) {
+        // Optimistic: animate the pill immediately, the poller confirms shortly after.
+        self.bar.set_desktop_current(to as i32);
+        self.services.switch_desktop(to);
+    }
+
     // ---- windows ---------------------------------------------------------------------
 
     fn apply_bar_config(&mut self) {
-        if !self.cfg.bar.enabled {
+        let b = &self.cfg.bar;
+        self.bar.set_show_desktops(b.show_desktops);
+        self.bar.set_show_media(b.show_media);
+        self.bar.set_show_meter(self.cfg.visualizer.enabled && self.cfg.visualizer.bar_meter);
+        SHOW_SECONDS.with(|s| s.set(b.show_seconds));
+        if !b.enabled {
             let _ = self.bar.hide();
             return;
         }
         let m = monitor::primary_monitor();
-        let margin = (self.cfg.bar.margin as f32 * m.scale).round() as i32;
-        let h = (self.cfg.bar.height as f32 * m.scale).round() as u32;
+        let margin = (b.margin as f32 * m.scale).round() as i32;
+        let h = (b.height as f32 * m.scale).round() as u32;
         let w = (m.work.w - 2 * margin).max(200) as u32;
         self.bar.window().set_size(PhysicalSize::new(w, h));
         self.bar.window().set_position(PhysicalPosition::new(m.work.x + margin, m.work.y + margin));
@@ -215,7 +396,7 @@ impl App {
         } else {
             m.work.y + margin
         };
-        self.drawer.window().set_size(PhysicalSize::new(w.max(200) as u32, h.max(200) as u32));
+        self.drawer.window().set_size(PhysicalSize::new(w.max(300) as u32, h.max(300) as u32));
         self.drawer.window().set_position(PhysicalPosition::new(m.work.x + (m.work.w - w) / 2, top));
     }
 
@@ -251,8 +432,9 @@ impl App {
         if win::hwnd_of(&handle).is_err() {
             return false;
         }
-        // No system backdrop: it would blur the whole window rect, not the morphing panel.
-        let style = self.overlay_style(Backdrop::None, false, false);
+        // No system backdrop or DWM rounding: the panel morphs inside the window, and DWM
+        // effects would apply to the whole window rect.
+        let style = win::OverlayStyle { round_corners: false, ..self.overlay_style(Backdrop::None, false, false) };
         if let Err(e) = win::apply_overlay_style(&handle, &style) {
             log::warn!("drawer styling failed: {e:#}");
         }
@@ -268,16 +450,31 @@ impl App {
         }
     }
 
-    // ---- drawer ----------------------------------------------------------------------
+    // ---- dashboard -------------------------------------------------------------------
 
-    fn toggle_drawer(&mut self) {
-        if self.drawer_open { self.close_drawer() } else { self.open_drawer() }
+    /// Opens on `tab`; if already open on that tab, closes; if open elsewhere, switches.
+    fn toggle_drawer_at(&mut self, tab: i32) {
+        if !self.drawer_open {
+            self.open_drawer(tab);
+        } else if self.drawer.get_tab() == tab {
+            self.close_drawer();
+        } else {
+            self.set_tab(tab);
+        }
     }
 
-    fn open_drawer(&mut self) {
+    fn set_tab(&mut self, tab: i32) {
+        self.drawer.set_tab(tab.clamp(0, 2));
+        self.drawer.invoke_focus_page();
+        self.update_visualizer();
+    }
+
+    fn open_drawer(&mut self, tab: i32) {
         self.close_timer.stop();
         self.drawer_open = true;
+        self.drawer_was_foreground = false;
         self.drawer.set_query(SharedString::new());
+        self.drawer.set_tab(tab);
         self.filter("");
         self.place_drawer();
         if let Err(e) = self.drawer.show() {
@@ -285,9 +482,25 @@ impl App {
             return;
         }
         style_when_ready(Surface::Drawer, 0);
-        self.drawer.invoke_focus_query();
+        self.drawer.invoke_focus_page();
         self.drawer.set_open(true);
         self.bar.set_drawer_open(true);
+        self.update_visualizer();
+
+        // Close when the user clicks away (once we've actually had focus).
+        self.focus_timer.start(TimerMode::Repeated, Duration::from_millis(200), || {
+            with_app(|a| {
+                if !a.drawer_open {
+                    return;
+                }
+                let fg = win::is_foreground(&a.drawer.window().window_handle());
+                if fg {
+                    a.drawer_was_foreground = true;
+                } else if a.drawer_was_foreground {
+                    a.close_drawer();
+                }
+            })
+        });
     }
 
     fn close_drawer(&mut self) {
@@ -295,11 +508,13 @@ impl App {
             return;
         }
         self.drawer_open = false;
+        self.focus_timer.stop();
         self.drawer.set_open(false);
         self.bar.set_drawer_open(false);
+        self.update_visualizer();
         // Hide only after the collapse animation has played.
         let drawer = self.drawer.as_weak();
-        self.close_timer.start(TimerMode::SingleShot, Duration::from_millis(340), move || {
+        self.close_timer.start(TimerMode::SingleShot, Duration::from_millis(300), move || {
             if let Some(d) = drawer.upgrade() {
                 if !d.get_open() {
                     let _ = d.hide();
@@ -340,20 +555,41 @@ impl App {
         self.close_drawer();
         match action {
             Action::Shell { target, args } => shell::launch(target, args),
-            Action::Builtin(b) => match b {
-                Builtin::ReloadConfig => self.services.reload_config(),
-                Builtin::OpenConfig => shell::launch(self.cfg_path.to_string_lossy(), None),
-                Builtin::RefreshPalette => self.services.refresh_palette(),
-                Builtin::Lock => shell::lock_workstation(),
-                Builtin::Settings => shell::launch("ms-settings:", None),
-                Builtin::Quit => {
-                    let _ = self.bar.hide();
-                    let _ = self.drawer.hide();
-                    let _ = slint::quit_event_loop();
-                }
-            },
+            Action::Builtin(b) => self.run_builtin(b),
         }
     }
+
+    fn run_builtin(&mut self, b: Builtin) {
+        match b {
+            Builtin::ReloadConfig => self.services.reload_config(),
+            Builtin::OpenConfig => shell::launch(self.cfg_path.to_string_lossy(), None),
+            Builtin::RefreshPalette => self.services.refresh_palette(),
+            Builtin::Lock => shell::lock_workstation(),
+            Builtin::Settings => shell::launch("ms-settings:", None),
+            Builtin::Quit => {
+                let _ = self.bar.hide();
+                let _ = self.drawer.hide();
+                let _ = slint::quit_event_loop();
+            }
+        }
+    }
+}
+
+thread_local! {
+    static SHOW_SECONDS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+fn with_seconds() -> bool {
+    SHOW_SECONDS.with(|s| s.get())
+}
+
+fn fmt_time(secs: f64) -> String {
+    let s = secs.max(0.0) as u64;
+    if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
+}
+
+fn color(x: Rgb) -> Color {
+    Color::from_rgb_u8(x.r, x.g, x.b)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -403,23 +639,22 @@ fn style_when_ready(surface: Surface, attempt: u32) {
 }
 
 fn set_theme(g: &Theme<'_>, t: &ThemeTokens, a: &Appearance) {
-    let c = |x: Rgb| slint::Color::from_rgb_u8(x.r, x.g, x.b);
     g.set_dark(t.dark);
-    g.set_surface(c(t.surface));
-    g.set_surface_container(c(t.surface_container));
-    g.set_surface_container_high(c(t.surface_container_high));
-    g.set_on_surface(c(t.on_surface));
-    g.set_on_surface_variant(c(t.on_surface_variant));
-    g.set_primary(c(t.primary));
-    g.set_on_primary(c(t.on_primary));
-    g.set_primary_container(c(t.primary_container));
-    g.set_on_primary_container(c(t.on_primary_container));
-    g.set_secondary(c(t.secondary));
-    g.set_secondary_container(c(t.secondary_container));
-    g.set_tertiary(c(t.tertiary));
-    g.set_outline(c(t.outline));
-    g.set_outline_variant(c(t.outline_variant));
-    g.set_error(c(t.error));
+    g.set_surface(color(t.surface));
+    g.set_surface_container(color(t.surface_container));
+    g.set_surface_container_high(color(t.surface_container_high));
+    g.set_on_surface(color(t.on_surface));
+    g.set_on_surface_variant(color(t.on_surface_variant));
+    g.set_primary(color(t.primary));
+    g.set_on_primary(color(t.on_primary));
+    g.set_primary_container(color(t.primary_container));
+    g.set_on_primary_container(color(t.on_primary_container));
+    g.set_secondary(color(t.secondary));
+    g.set_secondary_container(color(t.secondary_container));
+    g.set_tertiary(color(t.tertiary));
+    g.set_outline(color(t.outline));
+    g.set_outline_variant(color(t.outline_variant));
+    g.set_error(color(t.error));
     g.set_surface_opacity(a.surface_opacity.clamp(0.0, 1.0));
     g.set_radius(a.radius.max(0.0));
     g.set_font(a.font.as_str().into());

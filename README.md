@@ -1,9 +1,23 @@
 # Dynamio
 
-A wallpaper-themed desktop shell overlay for Windows 10/11, written in Rust + Slint.
-Floating bar, morphing launcher/quick-settings drawer, live palette from your wallpaper.
+A wallpaper-themed desktop shell overlay for Windows 10/11, written in Rust + Slint,
+inspired by Quickshell rices like Caelestia.
+
+![Media page](docs/screenshots/media.jpg)
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for design, crate layout and milestones.
+
+## Features
+
+* **Live palette**: colours are extracted from your wallpaper (k-means in OKLCH) and every
+  surface cross-fades to the new scheme when the wallpaper changes. Exported to `scheme.json`.
+* **Bar**: springy virtual-desktop pills (click to switch), stacked clock, now-playing chip
+  with spinning album art and a live audio meter, CPU/RAM/volume/battery pills.
+* **Dashboard** (Win+Alt+Space), a panel that unfolds from the bar with three sliding pages:
+  * **Launcher**: fuzzy search over your apps, Start Menu and built-in actions.
+  * **Media**: an "orbit" around the album art with rings that pulse to the beat, info nodes,
+    transport controls and a mirrored spectrum visualizer of whatever is playing.
+  * **System**: radial CPU/RAM/volume gauges, palette swatches, volume slider and quick actions.
 
 ## Run
 
@@ -13,20 +27,26 @@ cargo run --release       # no console window
 cargo test --workspace
 ```
 
-* **Win+Alt+Space** toggles the drawer (type to search, ↑/↓/Tab, Enter, Esc).
-* Scroll on the volume pill to change volume; click to mute.
-* Config: `%APPDATA%\Dynamio\config.toml` (created on first run, hot-reloaded).
-  Override with `$env:DYNAMIO_CONFIG = "path\to\config.toml"`.
-* The generated palette is written to `scheme.json` next to the config.
-* Quit from the drawer: "Quit Dynamio".
+| Input | Action |
+|---|---|
+| Win+Alt+Space | Toggle dashboard (Launcher page) |
+| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous page |
+| ↑ ↓ Tab, Enter | Pick and launch (Launcher) |
+| Space, ← → | Play/pause, previous/next (Media) |
+| Esc, or click elsewhere | Close |
+| Click media chip / power button | Open Media / System page |
+| Scroll on volume pill | Change volume |
+
+Config: `%APPDATA%\Dynamio\config.toml` (created on first run, hot-reloaded).
+Override with `$env:DYNAMIO_CONFIG = "path\to\config.toml"`. Quit from the System page.
 
 ## Layout
 
 ```
 crates/
-  dynamio-core/      pure Rust: config, colour science, palette, theme tokens, fuzzy match
-  dynamio-win/       Win32/COM/DWM wrappers (all unsafe code lives here)
-  dynamio-services/  background threads: palette, telemetry, config watcher, hotkeys
+  dynamio-core/      pure Rust: config, colour science, palette, theme tokens, FFT spectrum, fuzzy match
+  dynamio-win/       Win32/WinRT/COM wrappers: DWM, hotkeys, media session, WASAPI loopback, desktops
+  dynamio-services/  background threads: palette, telemetry, media, visualizer, config watcher, hotkeys
   dynamio/           binary: Slint UI (ui/*.slint) + App state
 config/default.toml  default config (embedded into the binary)
 ```

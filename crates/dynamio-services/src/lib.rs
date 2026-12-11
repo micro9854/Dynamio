@@ -2,8 +2,10 @@
 //! channel, and reports through a [`Sink`]. Nothing here knows about the UI toolkit.
 
 pub mod config_watch;
+pub mod media;
 pub mod palette;
 pub mod telemetry;
+pub mod visualizer;
 
 use dynamio_core::{config::Config, hotkey::Hotkey, HotkeyAction, ServiceEvent, Sink};
 use dynamio_win::hotkey::HotkeyThread;
@@ -14,6 +16,10 @@ pub struct Services {
     palette: Sender<palette::Cmd>,
     telemetry: Sender<telemetry::Cmd>,
     config: Sender<config_watch::Cmd>,
+    media: Sender<media::Cmd>,
+    visualizer: Sender<visualizer::Cmd>,
+    visualizer_active: bool,
+    bands: usize,
     hotkeys: Option<HotkeyThread>,
     hotkey_spec: String,
     sink: Sink,
@@ -26,6 +32,10 @@ impl Services {
             palette: palette::spawn(palette::Settings::from_config(cfg, export), sink.clone()),
             telemetry: telemetry::spawn(cfg.telemetry.interval_ms, sink.clone()),
             config: config_watch::spawn(cfg_path, sink.clone()),
+            media: media::spawn(sink.clone()),
+            visualizer: visualizer::spawn(cfg.visualizer.bands, sink.clone()),
+            visualizer_active: false,
+            bands: cfg.visualizer.bands,
             hotkeys: None,
             hotkey_spec: String::new(),
             sink,
@@ -39,6 +49,10 @@ impl Services {
         let export = scheme_export_path(cfg, cfg_path);
         let _ = self.palette.send(palette::Cmd::Reconfigure(palette::Settings::from_config(cfg, export)));
         let _ = self.telemetry.send(telemetry::Cmd::Interval(cfg.telemetry.interval_ms));
+        if cfg.visualizer.bands != self.bands {
+            self.bands = cfg.visualizer.bands;
+            let _ = self.visualizer.send(visualizer::Cmd::Bands(self.bands));
+        }
         if cfg.general.hotkey != self.hotkey_spec {
             self.rebind_hotkeys(&cfg.general.hotkey);
         }
@@ -50,6 +64,22 @@ impl Services {
 
     pub fn toggle_mute(&self) {
         let _ = self.telemetry.send(telemetry::Cmd::ToggleMute);
+    }
+
+    pub fn switch_desktop(&self, index: usize) {
+        let _ = self.telemetry.send(telemetry::Cmd::SwitchDesktop(index));
+    }
+
+    pub fn media(&self, cmd: media::Cmd) {
+        let _ = self.media.send(cmd);
+    }
+
+    /// Starts/stops audio capture; only sends on change.
+    pub fn set_visualizer_active(&mut self, active: bool) {
+        if active != self.visualizer_active {
+            self.visualizer_active = active;
+            let _ = self.visualizer.send(visualizer::Cmd::SetActive(active));
+        }
     }
 
     pub fn refresh_palette(&self) {
@@ -82,6 +112,8 @@ impl Drop for Services {
         let _ = self.palette.send(palette::Cmd::Shutdown);
         let _ = self.telemetry.send(telemetry::Cmd::Shutdown);
         let _ = self.config.send(config_watch::Cmd::Shutdown);
+        let _ = self.media.send(media::Cmd::Shutdown);
+        let _ = self.visualizer.send(visualizer::Cmd::Shutdown);
     }
 }
 

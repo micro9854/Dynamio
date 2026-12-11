@@ -1,5 +1,5 @@
 import { Theme, Motion } from "theme.slint";
-import { Glyph, StatPill, Slider, IconButton } from "components.slint";
+import { Glyph, StatPill, Slider, IconButton, Reveal, Spectrum, RadialGauge, Segmented, Tile, Node } from "components.slint";
 
 export struct AppEntry {
     name: string,
@@ -7,205 +7,715 @@ export struct AppEntry {
     glyph: string,
 }
 
-// The drawer window is a fixed-size transparent canvas; the visible panel morphs
-// inside it from a small pill under the bar into a full sheet.
+// ===================================================================================
+// Page 0: launcher
+// ===================================================================================
+component LauncherPage inherits Rectangle {
+    in property <bool> shown;
+    in-out property <string> query;
+    in property <[AppEntry]> apps;
+    in property <int> selected;
+    callback query-edited(string);
+    callback launch(int);
+    callback submit();
+
+    public function focus-input() {
+        input.focus();
+    }
+
+    property <length> row-h: 50px;
+    property <length> row-gap: 4px;
+
+    VerticalLayout {
+        spacing: 14px;
+
+        Reveal {
+            shown: root.shown;
+            order: 0;
+            height: 52px;
+            Rectangle {
+                border-radius: self.height / 2;
+                background: Theme.surface-container-high;
+                border-width: input.has-focus ? 2px : 0px;
+                border-color: Theme.primary;
+                animate border-width { duration: Motion.fast; }
+                HorizontalLayout {
+                    padding-left: 18px;
+                    padding-right: 18px;
+                    spacing: 14px;
+                    Glyph { text: "\u{E721}"; width: 18px; font-size: 16px; }
+                    Rectangle {
+                        input := TextInput {
+                            width: 100%;
+                            height: 100%;
+                            vertical-alignment: center;
+                            font-size: 16px;
+                            color: Theme.on-surface;
+                            selection-background-color: Theme.primary-container;
+                            selection-foreground-color: Theme.on-primary-container;
+                            text <=> root.query;
+                            edited => { root.query-edited(self.text); }
+                            accepted => { root.submit(); }
+                        }
+                        Text {
+                            visible: root.query == "";
+                            width: 100%;
+                            height: 100%;
+                            vertical-alignment: center;
+                            text: "Search apps and actions…";
+                            font-size: 16px;
+                            color: Theme.on-surface-variant;
+                        }
+                    }
+                    Text {
+                        text: "↑↓ select   ⏎ open   ctrl+tab pages";
+                        vertical-alignment: center;
+                        font-size: 10px;
+                        color: Theme.outline;
+                    }
+                }
+            }
+        }
+
+        Reveal {
+            shown: root.shown;
+            order: 1;
+            vertical-stretch: 1;
+            Rectangle {
+                clip: true;
+                // Highlight that slides (with a little overshoot) between rows.
+                Rectangle {
+                    visible: root.apps.length > 0;
+                    y: root.selected * (root.row-h + root.row-gap);
+                    height: root.row-h;
+                    border-radius: 16px;
+                    background: Theme.primary-container;
+                    animate y { duration: 340ms; easing: cubic-bezier(0.34, 1.3, 0.64, 1); }
+                    animate background { duration: Motion.colour; }
+                    Rectangle {
+                        x: 0;
+                        width: 4px;
+                        height: 22px;
+                        border-radius: 2px;
+                        background: Theme.primary;
+                    }
+                }
+                for entry[i] in root.apps: row := Rectangle {
+                    property <bool> sel: i == root.selected;
+                    y: i * (root.row-h + root.row-gap);
+                    height: root.row-h;
+                    border-radius: 16px;
+                    background: !self.sel && ta.has-hover ? Theme.surface-container-high : transparent;
+                    animate background { duration: Motion.fast; }
+                    HorizontalLayout {
+                        padding-left: row.sel ? 22px : 14px;
+                        padding-right: 14px;
+                        spacing: 14px;
+                        animate padding-left { duration: 300ms; easing: cubic-bezier(0.34, 1.45, 0.64, 1); }
+                        Rectangle {
+                            width: 34px;
+                            height: 34px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: row.sel ? 11px : 17px;
+                            background: row.sel ? Theme.primary : Theme.surface-container-high;
+                            animate border-radius, background { duration: 300ms; }
+                            Glyph {
+                                font-size: 15px;
+                                text: entry.glyph;
+                                color: row.sel ? Theme.on-primary : Theme.primary;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 1px;
+                            Text {
+                                text: entry.name;
+                                font-size: 14px;
+                                font-weight: 600;
+                                overflow: elide;
+                                color: Theme.on-surface;
+                            }
+                            Text {
+                                text: entry.subtitle;
+                                font-size: 11px;
+                                overflow: elide;
+                                color: Theme.on-surface-variant;
+                            }
+                        }
+                    }
+                    ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.launch(i); }
+                    }
+                }
+                if root.apps.length == 0: VerticalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    Glyph { text: "\u{E721}"; font-size: 28px; color: Theme.outline; }
+                    Text {
+                        horizontal-alignment: center;
+                        text: "No matches";
+                        color: Theme.on-surface-variant;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ===================================================================================
+// Page 1: media orbit
+// ===================================================================================
+
+// A 1px line from (x1, y1) to (x2, y2), drawn as a rotated hairline.
+component Tether inherits Rectangle {
+    in property <length> x1;
+    in property <length> y1;
+    in property <length> x2;
+    in property <length> y2;
+    property <float> dx: (root.x2 - root.x1) / 1px;
+    property <float> dy: (root.y2 - root.y1) / 1px;
+
+    x: 0;
+    y: 0;
+    width: 0;
+    height: 0;
+    Rectangle {
+        x: root.x1;
+        y: root.y1;
+        width: sqrt(root.dx * root.dx + root.dy * root.dy) * 1px;
+        height: 1px;
+        background: Theme.outline.with-alpha(0.65);
+        transform-origin: { x: 0px, y: 0px };
+        transform-rotation: atan2(root.dy, root.dx);
+    }
+}
+component MediaPage inherits Rectangle {
+    in property <bool> shown;
+    in property <bool> has-media;
+    in property <bool> playing;
+    in property <string> title;
+    in property <string> artist;
+    in property <string> album;
+    in property <string> source;
+    in property <image> art;
+    in property <bool> has-art;
+    in property <float> progress;
+    in property <string> pos-label;
+    in property <string> dur-label;
+    in property <[float]> spectrum;
+    in property <float> level;
+    callback prev();
+    callback toggle();
+    callback next();
+
+    property <length> orbit-w: root.width * 0.5;
+    property <length> cx: root.orbit-w / 2;
+    property <length> cy: root.height * 0.46;
+    property <length> art-r: min(root.orbit-w, root.height) * 0.19;
+    // Breathing when idle, beat-driven when audio plays.
+    property <float> breath: root.shown ? (1 + sin(animation-tick() / 4s * 360deg)) / 2 : 0;
+    property <float> pulse: root.level;
+    animate pulse { duration: 110ms; easing: ease-out; }
+
+    // ---- orbit -------------------------------------------------------------------
+    Reveal {
+        shown: root.shown;
+        order: 0;
+        distance: 0px;
+        x: 0;
+        width: root.orbit-w;
+        height: root.height;
+
+        // Ambient glow behind the art.
+        Rectangle {
+            x: root.cx - self.width / 2;
+            y: root.cy - self.height / 2;
+            width: root.art-r * 5.2;
+            height: self.width;
+            background: @radial-gradient(circle, Theme.primary.with-alpha(0.10 + 0.22 * root.pulse) 0%, transparent 70%);
+        }
+        for k in 3: Rectangle {
+            property <length> r: root.art-r + 18px + k * 30px + root.pulse * (14px + k * 14px) + root.breath * (4px + k * 3px);
+            x: root.cx - self.r;
+            y: root.cy - self.r;
+            width: self.r * 2;
+            height: self.r * 2;
+            border-radius: self.r;
+            border-width: k == 0 ? 2px : 1px;
+            border-color: Theme.primary.with-alpha(0.55 - k * 0.15);
+            background: Theme.primary.with-alpha(k == 0 ? 0.06 + root.pulse * 0.10 : 0.025);
+        }
+
+        // Connector lines from the nodes to the art.
+        // Spokes from each node to the disc centre (the disc covers the inner end).
+        Tether { x1: 83px; y1: 70px; x2: root.cx; y2: root.cy; }
+        Tether { x1: 83px; y1: root.height - 68px; x2: root.cx; y2: root.cy; }
+        Tether { x1: root.orbit-w - 69px; y1: root.height - 86px; x2: root.cx; y2: root.cy; }
+
+        // Album art disc (spins while playing).
+        Rectangle {
+            property <length> r: root.art-r + root.pulse * 6px;
+            x: root.cx - self.r;
+            y: root.cy - self.r;
+            width: self.r * 2;
+            height: self.r * 2;
+            border-radius: self.r;
+            clip: true;
+            background: Theme.primary-container;
+            drop-shadow-blur: 30px;
+            drop-shadow-color: Theme.primary.with-alpha(0.35);
+            Image {
+                width: parent.width;
+                height: parent.height;
+                visible: root.has-art;
+                source: root.art;
+                image-fit: cover;
+                transform-rotation: root.playing ? (animation-tick() / 24s) * 360deg : 0deg;
+            }
+            Glyph {
+                visible: !root.has-art;
+                text: "\u{E8D6}";
+                font-size: root.art-r * 0.6;
+                color: Theme.on-primary-container;
+            }
+        }
+
+        Node {
+            x: 8px;
+            y: 24px;
+            width: 150px;
+            glyph: "\u{E77B}";
+            value: root.artist == "" ? "Unknown" : root.artist;
+            caption: "Artist";
+        }
+        Node {
+            x: root.orbit-w - self.width - 4px;
+            y: root.height - 86px;
+            width: 130px;
+            glyph: "\u{E916}";
+            value: root.pos-label + " / " + root.dur-label;
+            caption: root.playing ? "Playing" : "Paused";
+        }
+        Node {
+            x: 8px;
+            y: root.height - 68px;
+            width: 150px;
+            glyph: "\u{E93C}";
+            value: root.album == "" ? (root.source == "" ? "—" : root.source) : root.album;
+            caption: root.album == "" ? "Source" : "Album · " + root.source;
+        }
+    }
+
+    // ---- details + controls ------------------------------------------------------
+    VerticalLayout {
+        x: root.orbit-w + 16px;
+        width: root.width - root.orbit-w - 16px;
+        spacing: 14px;
+        alignment: center;
+
+        Reveal {
+            shown: root.shown;
+            order: 1;
+            height: 96px;
+            VerticalLayout {
+                alignment: end;
+                spacing: 4px;
+                Text {
+                    text: root.has-media ? "NOW PLAYING" : "IDLE";
+                    font-size: 10px;
+                    font-weight: 700;
+                    letter-spacing: 2px;
+                    color: Theme.primary;
+                }
+                Text {
+                    text: root.has-media ? root.title : "Nothing playing";
+                    font-size: 22px;
+                    font-weight: 800;
+                    wrap: word-wrap;
+                    overflow: elide;
+                    color: Theme.on-surface;
+                }
+                Text {
+                    text: root.has-media ? root.artist : "Play something — Spotify, a browser, anything.";
+                    font-size: 13px;
+                    overflow: elide;
+                    color: Theme.on-surface-variant;
+                }
+            }
+        }
+
+        Reveal {
+            shown: root.shown;
+            order: 2;
+            height: 30px;
+            VerticalLayout {
+                spacing: 6px;
+                Rectangle {
+                    height: 6px;
+                    border-radius: 3px;
+                    background: Theme.surface-container-high;
+                    Rectangle {
+                        x: 0;
+                        width: max(6px, parent.width * max(0, min(1, root.progress)));
+                        border-radius: 3px;
+                        background: Theme.primary;
+                        animate width { duration: 520ms; easing: linear; }
+                    }
+                }
+                HorizontalLayout {
+                    Text { text: root.pos-label; font-size: 10px; color: Theme.on-surface-variant; }
+                    Text { text: root.dur-label; font-size: 10px; horizontal-alignment: right; color: Theme.on-surface-variant; }
+                }
+            }
+        }
+
+        Reveal {
+            shown: root.shown;
+            order: 3;
+            height: 64px;
+            HorizontalLayout {
+                alignment: center;
+                spacing: 18px;
+                IconButton { y: (parent.height - self.height) / 2; size: 44px; glyph-size: 16px; glyph: "\u{E892}"; clicked => { root.prev(); } }
+                Rectangle {
+                    width: 64px;
+                    height: 64px;
+                    border-radius: root.playing ? 22px : 32px;
+                    background: pa.has-hover ? Theme.primary : Theme.primary.with-alpha(0.9);
+                    drop-shadow-blur: 18px;
+                    drop-shadow-color: Theme.primary.with-alpha(0.4);
+                    animate border-radius { duration: 420ms; easing: cubic-bezier(0.34, 1.45, 0.64, 1); }
+                    Glyph {
+                        text: root.playing ? "\u{E769}" : "\u{E768}";
+                        font-size: pa.pressed ? 18px : 22px;
+                        color: Theme.on-primary;
+                        animate font-size { duration: 160ms; easing: cubic-bezier(0.34, 1.45, 0.64, 1); }
+                    }
+                    pa := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.toggle(); }
+                    }
+                }
+                IconButton { y: (parent.height - self.height) / 2; size: 44px; glyph-size: 16px; glyph: "\u{E893}"; clicked => { root.next(); } }
+            }
+        }
+
+        Reveal {
+            shown: root.shown;
+            order: 4;
+            height: 96px;
+            Spectrum {
+                bands: root.spectrum;
+                gap: 2px;
+                centered: true;
+            }
+        }
+    }
+}
+
+// ===================================================================================
+// Page 2: system
+// ===================================================================================
+component SystemPage inherits Rectangle {
+    in property <bool> shown;
+    in property <string> clock;
+    in property <string> date;
+    in property <string> greeting;
+    in property <[color]> swatches;
+    in property <float> cpu;
+    in property <float> mem;
+    in property <string> mem-label;
+    in property <float> volume;
+    in property <bool> muted;
+    callback set-volume(float);
+    callback toggle-mute();
+    callback action(string);
+
+    VerticalLayout {
+        spacing: 14px;
+
+        Reveal {
+            shown: root.shown;
+            order: 0;
+            height: 78px;
+            HorizontalLayout {
+                spacing: 16px;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 0px;
+                    Text { text: root.greeting; font-size: 12px; color: Theme.primary; font-weight: 700; }
+                    Text { text: root.clock; font-size: 38px; font-weight: 800; color: Theme.on-surface; }
+                    Text { text: root.date; font-size: 12px; color: Theme.on-surface-variant; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    Text { text: "PALETTE"; font-size: 10px; font-weight: 700; letter-spacing: 2px; color: Theme.on-surface-variant; horizontal-alignment: right; }
+                    HorizontalLayout {
+                        spacing: -6px;
+                        alignment: end;
+                        for c[i] in root.swatches: Rectangle {
+                            width: sa.has-hover ? 34px : 26px;
+                            height: 26px;
+                            border-radius: 13px;
+                            background: c;
+                            border-width: 2px;
+                            border-color: Theme.surface;
+                            animate width { duration: 300ms; easing: cubic-bezier(0.34, 1.45, 0.64, 1); }
+                            animate background { duration: Motion.colour; }
+                            sa := TouchArea { }
+                        }
+                    }
+                }
+            }
+        }
+
+        Reveal {
+            shown: root.shown;
+            order: 1;
+            height: 150px;
+            HorizontalLayout {
+                alignment: space-around;
+                RadialGauge { width: 132px; y: (parent.height - self.height) / 2; value: root.cpu; glyph: "\u{E9D9}"; label: round(root.cpu * 100) + "%"; caption: "CPU"; }
+                RadialGauge { width: 132px; y: (parent.height - self.height) / 2; value: root.mem; glyph: "\u{E964}"; label: round(root.mem * 100) + "%"; caption: root.mem-label; }
+                RadialGauge { width: 132px; y: (parent.height - self.height) / 2; value: root.muted ? 0 : root.volume; glyph: root.muted ? "\u{E74F}" : "\u{E767}"; label: root.muted ? "Mute" : round(root.volume * 100) + "%"; caption: "Volume"; }
+            }
+        }
+
+        Reveal {
+            shown: root.shown;
+            order: 2;
+            height: 52px;
+            Rectangle {
+                border-radius: 18px;
+                background: Theme.surface-container;
+                animate background { duration: Motion.colour; }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 16px;
+                    spacing: 12px;
+                    IconButton {
+                        y: (parent.height - self.height) / 2;
+                        glyph: root.muted ? "\u{E74F}" : "\u{E767}";
+                        active: !root.muted;
+                        clicked => { root.toggle-mute(); }
+                    }
+                    Slider {
+                        horizontal-stretch: 1;
+                        y: (parent.height - self.height) / 2;
+                        value: root.volume;
+                        changed(v) => { root.set-volume(v); }
+                    }
+                    Text {
+                        width: 40px;
+                        vertical-alignment: center;
+                        horizontal-alignment: right;
+                        text: round(root.volume * 100) + "%";
+                        color: Theme.on-surface-variant;
+                        font-size: 12px;
+                    }
+                }
+            }
+        }
+
+        Reveal {
+            shown: root.shown;
+            order: 3;
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Tile { glyph: "\u{E72E}"; label: "Lock"; clicked => { root.action("lock"); } }
+                    Tile { glyph: "\u{E713}"; label: "Settings"; clicked => { root.action("settings"); } }
+                    Tile { glyph: "\u{E790}"; label: "New palette"; clicked => { root.action("palette"); } }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Tile { glyph: "\u{E70F}"; label: "Edit config"; clicked => { root.action("config"); } }
+                    Tile { glyph: "\u{E72C}"; label: "Reload"; clicked => { root.action("reload"); } }
+                    Tile { glyph: "\u{E7E8}"; label: "Quit Dynamio"; clicked => { root.action("quit"); } }
+                }
+            }
+        }
+    }
+}
+
+// ===================================================================================
+// Window
+// ===================================================================================
 export component DrawerWindow inherits Window {
-    title: "Dynamio Drawer";
+    title: "Dynamio Dashboard";
     no-frame: true;
     always-on-top: true;
     background: transparent;
     default-font-family: Theme.font;
 
     in-out property <bool> open: false;
+    in-out property <int> tab: 0;
     in-out property <string> query;
     in property <[AppEntry]> apps;
     in property <int> selected: 0;
+    in property <string> status;
+
     in property <float> cpu: 0;
     in property <float> mem: 0;
     in property <string> mem-label;
     in property <float> volume: 0;
     in property <bool> muted: false;
-    in property <string> status; // e.g. config errors
+
+    in property <string> clock;
+    in property <string> date;
+    in property <string> greeting;
+    in property <[color]> swatches;
+
+    in property <bool> has-media;
+    in property <bool> media-playing;
+    in property <string> media-title;
+    in property <string> media-artist;
+    in property <string> media-album;
+    in property <string> media-source;
+    in property <image> media-art;
+    in property <bool> media-has-art;
+    in property <float> media-progress;
+    in property <string> media-pos-label: "0:00";
+    in property <string> media-dur-label: "0:00";
+    in property <[float]> spectrum;
+    in property <float> level;
 
     callback query-edited(string);
     callback move-selection(int);
     callback launch(int);
     callback submit();
     callback close-requested();
+    callback tab-picked(int);
     callback set-volume(float);
     callback toggle-mute();
+    callback media-prev();
+    callback media-toggle();
+    callback media-next();
+    callback action(string);
 
-    public function focus-query() {
-        input.focus();
+    /// Puts keyboard focus where the current page wants it.
+    public function focus-page() {
+        if (root.tab == 0) {
+            launcher.focus-input();
+        } else {
+            keys.focus();
+        }
     }
 
-    property <length> row-h: 46px;
-    property <length> row-gap: 4px;
-
     panel := Rectangle {
-        // 0 = collapsed pill, 1 = open sheet. Animating one scalar drives the whole morph.
-        property <float> t: root.open ? 1 : 0;
-        animate t { duration: Motion.normal; easing: cubic-bezier(0.05, 0.7, 0.1, 1.0); }
+        // Width and height morph on separate curves so the sheet "unfolds" from the bar.
+        property <float> tw: root.open ? 1 : 0;
+        property <float> th: root.open ? 1 : 0;
+        animate tw { duration: root.open ? 420ms : 260ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate th { duration: root.open ? 620ms : 240ms; easing: cubic-bezier(0.34, 1.15, 0.64, 1); }
 
-        width: root.width * (0.35 + 0.65 * self.t);
-        height: max(44px, root.height * self.t);
+        width: (root.width - 28px) * (0.12 + 0.88 * self.tw);
+        height: max(40px, (root.height - 28px) * self.th);
         x: (root.width - self.width) / 2;
         y: 0;
-        border-radius: Theme.radius + (1 - self.t) * 22px;
-        background: Theme.surface.with-alpha(min(1, Theme.surface-opacity + 0.1));
+        border-radius: Theme.radius + (1 - min(1, self.th)) * 18px;
+        background: Theme.surface.with-alpha(min(1, Theme.surface-opacity + 0.12));
         border-width: 1px;
-        border-color: Theme.outline-variant.with-alpha(0.5);
-        opacity: min(1, self.t * 2.5);
+        border-color: Theme.outline-variant.with-alpha(0.6);
+        opacity: min(1, self.tw * 3);
         clip: true;
         animate background { duration: Motion.colour; }
+
+        // Soft tinted glow in the corner, brighter with the music.
+        Rectangle {
+            x: -self.width * 0.35;
+            y: -self.height * 0.45;
+            width: parent.width * 1.1;
+            height: self.width;
+            background: @radial-gradient(circle, Theme.primary.with-alpha(0.10 + root.level * 0.12) 0%, transparent 60%);
+        }
 
         keys := FocusScope {
             capture-key-pressed(event) => {
                 if (event.text == Key.Escape) { root.close-requested(); return accept; }
-                if (event.text == Key.UpArrow) { root.move-selection(-1); return accept; }
-                if (event.text == Key.DownArrow) { root.move-selection(1); return accept; }
-                if (event.text == Key.Tab) { root.move-selection(1); return accept; }
+                if (event.text == Key.Tab && event.modifiers.control) {
+                    root.tab-picked(Math.mod(root.tab + (event.modifiers.shift ? 2 : 1), 3));
+                    return accept;
+                }
+                if (root.tab == 0) {
+                    if (event.text == Key.UpArrow) { root.move-selection(-1); return accept; }
+                    if (event.text == Key.DownArrow || event.text == Key.Tab) { root.move-selection(1); return accept; }
+                }
+                if (root.tab == 1) {
+                    if (event.text == " ") { root.media-toggle(); return accept; }
+                    if (event.text == Key.LeftArrow) { root.media-prev(); return accept; }
+                    if (event.text == Key.RightArrow) { root.media-next(); return accept; }
+                }
                 reject
             }
 
             VerticalLayout {
-                padding: 16px;
-                spacing: 12px;
-                opacity: root.open ? 1 : 0;
-                animate opacity { duration: 200ms; delay: root.open ? 90ms : 0ms; }
+                padding: 18px;
+                spacing: 14px;
 
-                // Search field.
-                Rectangle {
-                    height: 46px;
-                    border-radius: self.height / 2;
-                    background: Theme.surface-container-high;
-                    border-width: input.has-focus ? 2px : 0px;
-                    border-color: Theme.primary;
-                    animate border-width { duration: Motion.fast; }
-                    HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 16px;
-                        spacing: 12px;
-                        Glyph { text: "\u{E721}"; width: 16px; }
-                        Rectangle {
-                            input := TextInput {
-                                width: 100%;
-                                height: 100%;
-                                vertical-alignment: center;
-                                font-size: 15px;
-                                color: Theme.on-surface;
-                                selection-background-color: Theme.primary-container;
-                                selection-foreground-color: Theme.on-primary-container;
-                                text <=> root.query;
-                                edited => { root.query-edited(self.text); }
-                                accepted => { root.submit(); }
-                            }
-                            Text {
-                                visible: root.query == "";
-                                x: 0;
-                                width: 100%;
-                                height: 100%;
-                                vertical-alignment: center;
-                                text: "Search apps and actions…";
-                                font-size: 15px;
-                                color: Theme.on-surface-variant;
-                            }
-                        }
-                    }
-                }
-
-                // Results with a highlight that slides between rows.
-                Rectangle {
+                pages := Rectangle {
                     vertical-stretch: 1;
                     clip: true;
-                    Rectangle {
-                        visible: root.apps.length > 0;
-                        y: root.selected * (root.row-h + root.row-gap);
-                        height: root.row-h;
-                        border-radius: 14px;
-                        background: Theme.primary-container;
-                        animate y { duration: 220ms; easing: cubic-bezier(0.2, 0, 0, 1); }
-                        animate background { duration: Motion.colour; }
-                    }
-                    for entry[i] in root.apps: Rectangle {
-                        y: i * (root.row-h + root.row-gap);
-                        height: root.row-h;
-                        border-radius: 14px;
-                        background: i != root.selected && ta.has-hover ? Theme.surface-container-high : transparent;
-                        HorizontalLayout {
-                            padding-left: 14px;
-                            padding-right: 14px;
-                            spacing: 14px;
-                            Glyph {
-                                width: 20px;
-                                font-size: 17px;
-                                text: entry.glyph;
-                                color: i == root.selected ? Theme.on-primary-container : Theme.primary;
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                Text {
-                                    text: entry.name;
-                                    font-size: 14px;
-                                    font-weight: 600;
-                                    overflow: elide;
-                                    color: i == root.selected ? Theme.on-primary-container : Theme.on-surface;
-                                }
-                                Text {
-                                    text: entry.subtitle;
-                                    font-size: 11px;
-                                    overflow: elide;
-                                    color: i == root.selected ? Theme.on-primary-container : Theme.on-surface-variant;
-                                }
-                            }
-                        }
-                        ta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.launch(i); }
-                        }
-                    }
-                    if root.apps.length == 0: Text {
-                        y: 12px;
-                        width: 100%;
-                        horizontal-alignment: center;
-                        text: "No matches";
-                        color: Theme.on-surface-variant;
-                    }
-                }
 
-                // Quick settings.
-                Rectangle {
-                    height: 52px;
-                    border-radius: 18px;
-                    background: Theme.surface-container;
-                    animate background { duration: Motion.colour; }
-                    HorizontalLayout {
-                        padding-left: 10px;
-                        padding-right: 14px;
-                        spacing: 10px;
-                        alignment: stretch;
-                        IconButton {
-                            y: (parent.height - self.height) / 2;
-                            glyph: root.muted ? "\u{E74F}" : "\u{E767}";
-                            active: !root.muted;
-                            clicked => { root.toggle-mute(); }
-                        }
-                        Slider {
-                            horizontal-stretch: 1;
-                            y: (parent.height - self.height) / 2;
-                            value: root.volume;
-                            changed(v) => { root.set-volume(v); }
-                        }
-                        Text {
-                            width: 40px;
-                            vertical-alignment: center;
-                            horizontal-alignment: right;
-                            text: round(root.volume * 100) + "%";
-                            color: Theme.on-surface-variant;
-                            font-size: 12px;
-                        }
-                        StatPill { y: (parent.height - self.height) / 2; glyph: "\u{E9D9}"; label: "CPU " + round(root.cpu * 100) + "%"; value: root.cpu; }
-                        StatPill { y: (parent.height - self.height) / 2; glyph: "\u{E964}"; label: root.mem-label; value: root.mem; }
+                    launcher := LauncherPage {
+                        x: (0 - root.tab) * (parent.width + 40px);
+                        opacity: root.tab == 0 ? 1 : 0;
+                        animate x { duration: 520ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                        animate opacity { duration: 260ms; }
+                        shown: root.open && root.tab == 0;
+                        query <=> root.query;
+                        apps: root.apps;
+                        selected: root.selected;
+                        query-edited(q) => { root.query-edited(q); }
+                        launch(i) => { root.launch(i); }
+                        submit => { root.submit(); }
+                    }
+                    MediaPage {
+                        x: (1 - root.tab) * (parent.width + 40px);
+                        opacity: root.tab == 1 ? 1 : 0;
+                        animate x { duration: 520ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                        animate opacity { duration: 260ms; }
+                        shown: root.open && root.tab == 1;
+                        has-media: root.has-media;
+                        playing: root.media-playing;
+                        title: root.media-title;
+                        artist: root.media-artist;
+                        album: root.media-album;
+                        source: root.media-source;
+                        art: root.media-art;
+                        has-art: root.media-has-art;
+                        progress: root.media-progress;
+                        pos-label: root.media-pos-label;
+                        dur-label: root.media-dur-label;
+                        spectrum: root.spectrum;
+                        level: root.level;
+                        prev => { root.media-prev(); }
+                        toggle => { root.media-toggle(); }
+                        next => { root.media-next(); }
+                    }
+                    SystemPage {
+                        x: (2 - root.tab) * (parent.width + 40px);
+                        opacity: root.tab == 2 ? 1 : 0;
+                        animate x { duration: 520ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                        animate opacity { duration: 260ms; }
+                        shown: root.open && root.tab == 2;
+                        clock: root.clock;
+                        date: root.date;
+                        greeting: root.greeting;
+                        swatches: root.swatches;
+                        cpu: root.cpu;
+                        mem: root.mem;
+                        mem-label: root.mem-label;
+                        volume: root.volume;
+                        muted: root.muted;
+                        set-volume(v) => { root.set-volume(v); }
+                        toggle-mute => { root.toggle-mute(); }
+                        action(a) => { root.action(a); }
                     }
                 }
 
@@ -214,6 +724,41 @@ export component DrawerWindow inherits Window {
                     color: Theme.error;
                     font-size: 11px;
                     overflow: elide;
+                }
+
+                Reveal {
+                    shown: root.open;
+                    order: 3;
+                    height: 46px;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Segmented {
+                            horizontal-stretch: 1;
+                            current: root.tab;
+                            items: [
+                                { glyph: "\u{E721}", label: "Launcher" },
+                                { glyph: "\u{E8D6}", label: "Media" },
+                                { glyph: "\u{E9D9}", label: "System" },
+                            ];
+                            picked(i) => { root.tab-picked(i); }
+                        }
+                        Rectangle {
+                            width: 46px;
+                            height: 46px;
+                            border-radius: pw.has-hover ? 14px : 23px;
+                            background: pw.has-hover ? Theme.error : Theme.surface-container;
+                            animate border-radius, background { duration: 300ms; easing: cubic-bezier(0.34, 1.45, 0.64, 1); }
+                            Glyph {
+                                text: "\u{E7E8}";
+                                font-size: 16px;
+                                color: pw.has-hover ? Theme.surface : Theme.error;
+                            }
+                            pw := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.close-requested(); }
+                            }
+                        }
+                    }
                 }
             }
         }

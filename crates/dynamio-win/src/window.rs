@@ -65,6 +65,10 @@ pub fn apply_overlay_style(handle: &impl HasWindowHandle, style: &OverlayStyle) 
         let _ = set_attr(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE.0 as u32, &corners);
         let dark: i32 = style.dark.into();
         let _ = set_attr(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE.0 as u32, &dark);
+        // Windows 11 draws a 1px accent border on borderless windows; we draw our own.
+        const DWMWA_BORDER_COLOR: u32 = 34;
+        const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
+        let _ = set_attr(hwnd, DWMWA_BORDER_COLOR, &DWMWA_COLOR_NONE);
     }
     apply_backdrop(handle, style.backdrop, style.dark, style.tint);
     Ok(())
@@ -112,6 +116,11 @@ pub fn apply_backdrop(handle: &impl HasWindowHandle, wanted: Backdrop, dark: boo
     }
     log::warn!("no system backdrop available; using plain translucency");
     Backdrop::None
+}
+
+/// Whether this window currently has the foreground (keyboard focus).
+pub fn is_foreground(handle: &impl HasWindowHandle) -> bool {
+    hwnd_of(handle).map(|h| unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } == h).unwrap_or(false)
 }
 
 /// Brings a window to the foreground (allowed right after we receive a hotkey).

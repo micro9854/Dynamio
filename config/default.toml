@@ -1,15 +1,16 @@
 # Dynamio configuration. Saved changes are hot-reloaded.
 
 [general]
-# Modifiers: Ctrl, Alt, Shift, Win. Keys: A-Z, 0-9, F1-F24, Space, Enter, Tab, Esc, Backquote.
+# Opens the dashboard. Modifiers: Ctrl, Alt, Shift, Win.
+# Keys: A-Z, 0-9, F1-F24, Space, Enter, Tab, Esc, Backquote.
 hotkey = "Win+Alt+Space"
 
 [appearance]
 mode = "auto"              # auto | dark | light  (auto follows Windows app theme)
 backdrop = "acrylic"       # none | mica | acrylic | tabbed | blur  (applied to the bar)
-surface_opacity = 0.78     # alpha of panel surfaces, 0..1
-radius = 14.0              # corner radius in logical px
-font = "Segoe UI Variable Text"
+surface_opacity = 0.80     # alpha of panel surfaces, 0..1
+radius = 16.0              # corner radius in logical px
+font = "Segoe UI Variable Text"    # try "Cascadia Mono" / "JetBrains Mono" for a terminal-rice look
 icon_font = "Segoe Fluent Icons"   # use "Segoe MDL2 Assets" on Windows 10
 
 [palette]
@@ -19,13 +20,21 @@ export_scheme = true       # write scheme.json next to this file for other apps
 
 [bar]
 enabled = true
-height = 40
+height = 44
 margin = 8
 click_through = false
+show_desktops = true       # virtual-desktop pills (click to switch)
+show_media = true          # now-playing chip with album art
+show_seconds = true
 
 [drawer]
-width = 620
-height = 520
+width = 780
+height = 600
+
+[visualizer]
+enabled = true             # capture system audio for the spectrum + reactive rings
+bands = 36
+bar_meter = true
 
 [telemetry]
 interval_ms = 1000
@@ -43,8 +52,3 @@ glyph = ""
 name = "File Explorer"
 command = "explorer.exe"
 glyph = ""
-
-[[launcher.apps]]
-name = "Windows Settings"
-command = "ms-settings:"
-glyph = ""

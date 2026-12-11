@@ -148,7 +148,7 @@ poll intervals.
 | **M1** ✅ (scaffold) palette live | Wallpaper change → re-theme within ~2 s with animated colour transition; `scheme.json` written | Change wallpaper in Settings, watch bar recolour |
 | **M2** ✅ (basic) drawer | Hotkey toggles morphing drawer; fuzzy search over config apps + Start Menu; Enter launches; Esc closes; quick actions | Launch 3 apps from keyboard only |
 | **M3** desktop citizen | AppBar space reservation, close-on-focus-loss, tray icon (quit/reload), single-instance mutex, autostart toggle, `PerMonitorV2` manifest | Maximised windows stop under the bar |
-| **M4** media & OSD | `GlobalSystemMediaTransportControlsSessionManager` now-playing + controls; volume/brightness OSD (click-through HUD); event-driven audio via `IAudioEndpointVolumeCallback` | Media keys show OSD |
+| **M4** ◐ media & OSD (media, visualizer, desktops done) | `GlobalSystemMediaTransportControlsSessionManager` now-playing + controls; volume/brightness OSD (click-through HUD); event-driven audio via `IAudioEndpointVolumeCallback` | Media keys show OSD |
 | **M5** multi-monitor & polish | Per-monitor bars, `WM_SETTINGCHANGE`/`WM_DISPLAYCHANGE` listeners instead of polling, per-monitor wallpaper via `IDesktopWallpaper` | Hot-plug a monitor |
 | **M6** extensibility | Widget modules in config, more scheme variants (vibrant/expressive/monochrome), theme export templates | — |
 

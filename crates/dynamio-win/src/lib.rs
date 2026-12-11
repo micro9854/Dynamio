@@ -2,8 +2,12 @@
 #![cfg(windows)]
 
 pub mod audio;
+pub mod desktops;
 pub mod hotkey;
+pub mod loopback;
+pub mod media;
 pub mod monitor;
+pub mod power;
 pub mod shell;
 pub mod stats;
 pub mod system_theme;

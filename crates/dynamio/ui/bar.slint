@@ -1,5 +1,5 @@
 import { Theme, Motion } from "theme.slint";
-import { Glyph, StatPill, IconButton } from "components.slint";
+import { Glyph, StatPill, IconButton, Spectrum } from "components.slint";
 
 export component BarWindow inherits Window {
     title: "Dynamio Bar";
@@ -17,7 +17,27 @@ export component BarWindow inherits Window {
     in property <bool> muted: false;
     in property <bool> drawer-open: false;
 
-    callback toggle-drawer();
+    in property <bool> show-desktops: true;
+    in property <int> desktop-count: 1;
+    in property <int> desktop-current: 0;
+
+    in property <bool> show-media: true;
+    in property <bool> media-active: false;
+    in property <bool> media-playing: false;
+    in property <string> media-title;
+    in property <string> media-artist;
+    in property <image> media-art;
+    in property <bool> media-has-art: false;
+    in property <[float]> meter;
+    in property <bool> show-meter: true;
+
+    in property <bool> has-battery: false;
+    in property <int> battery: 100;
+    in property <bool> charging: false;
+
+    callback open-dashboard(int);
+    callback switch-desktop(int);
+    callback media-toggle();
     callback toggle-mute();
     callback volume-step(int); // +1 / -1
 
@@ -28,75 +48,205 @@ export component BarWindow inherits Window {
         border-color: Theme.outline-variant.with-alpha(0.5);
         animate background, border-color { duration: Motion.colour; easing: ease-in-out; }
 
+        // ---- left: logo + desktop pills --------------------------------------------
         HorizontalLayout {
-            padding-left: 6px;
-            padding-right: 8px;
-            spacing: 8px;
-            alignment: space-between;
+            x: 6px;
+            width: self.preferred-width;
+            spacing: 10px;
+            alignment: start;
 
-            // Left: launcher button that morphs into a pill while the drawer is open.
-            HorizontalLayout {
-                alignment: start;
-                spacing: 8px;
-                launcher := Rectangle {
-                    y: (parent.height - self.height) / 2;
-                    height: 28px;
-                    width: root.drawer-open ? 72px : 28px;
-                    border-radius: self.height / 2;
-                    background: root.drawer-open ? Theme.primary : (la.has-hover ? Theme.primary-container : Theme.surface-container-high);
-                    animate width { duration: Motion.normal; easing: cubic-bezier(0.05, 0.7, 0.1, 1.0); }
-                    animate background { duration: Motion.fast; }
-                    Glyph {
-                        text: "\u{E71D}"; // AllApps
-                        color: root.drawer-open ? Theme.on-primary : Theme.primary;
-                    }
-                    la := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.toggle-drawer(); }
-                    }
+            logo := Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: 32px;
+                width: root.drawer-open ? 64px : 32px;
+                border-radius: self.height / 2;
+                background: root.drawer-open || la.has-hover ? Theme.primary : Theme.primary-container;
+                animate width { duration: 520ms; easing: cubic-bezier(0.34, 1.45, 0.64, 1); }
+                animate background { duration: Motion.fast; }
+                Glyph {
+                    text: "\u{E790}";
+                    font-size: 15px;
+                    color: root.drawer-open || la.has-hover ? Theme.on-primary : Theme.on-primary-container;
+                }
+                la := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.open-dashboard(0); }
                 }
             }
 
-            // Centre: clock.
-            HorizontalLayout {
-                alignment: center;
-                spacing: 8px;
-                Text {
-                    text: root.clock;
-                    color: Theme.on-surface;
-                    font-size: 14px;
-                    font-weight: 700;
-                    vertical-alignment: center;
-                    animate color { duration: Motion.colour; }
-                }
-                Text {
-                    text: root.date;
-                    color: Theme.on-surface-variant;
-                    font-size: 12px;
-                    vertical-alignment: center;
-                    animate color { duration: Motion.colour; }
-                }
-            }
-
-            // Right: telemetry + volume.
-            HorizontalLayout {
-                alignment: end;
-                spacing: 6px;
-                StatPill { glyph: "\u{E9D9}"; label: "CPU " + round(root.cpu * 100) + "%"; value: root.cpu; }
-                StatPill { glyph: "\u{E964}"; label: root.mem-label; value: root.mem; }
-                StatPill {
-                    glyph: root.muted ? "\u{E74F}" : "\u{E767}";
-                    label: root.muted ? "Muted" : round(root.volume * 100) + "%";
-                    value: root.muted ? 0 : root.volume;
-                    TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.toggle-mute(); }
-                        scroll-event(e) => {
-                            root.volume-step(e.delta-y > 0px ? 1 : -1);
-                            accept
+            if root.show-desktops: Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: 30px;
+                border-radius: self.height / 2;
+                background: Theme.surface-container-high.with-alpha(0.7);
+                animate background { duration: Motion.colour; }
+                HorizontalLayout {
+                    padding: 3px;
+                    spacing: 3px;
+                    for i in root.desktop-count: Rectangle {
+                        property <bool> active: i == root.desktop-current;
+                        width: self.active ? 44px : 24px;
+                        border-radius: self.height / 2;
+                        background: self.active ? Theme.primary : (dta.has-hover ? Theme.secondary-container : transparent);
+                        animate width { duration: 520ms; easing: cubic-bezier(0.34, 1.45, 0.64, 1); }
+                        animate background { duration: 240ms; }
+                        Text {
+                            text: i + 1;
+                            font-size: 11px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            color: parent.active ? Theme.on-primary : Theme.on-surface-variant;
+                            animate color { duration: 240ms; }
+                        }
+                        dta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.switch-desktop(i); }
                         }
                     }
                 }
+            }
+        }
+
+        // ---- centre: stacked clock ---------------------------------------------------
+        VerticalLayout {
+            x: (parent.width - self.width) / 2;
+            width: 160px;
+            alignment: center;
+            spacing: -1px;
+            Text {
+                text: root.clock;
+                horizontal-alignment: center;
+                color: Theme.on-surface;
+                font-size: 14px;
+                font-weight: 800;
+                letter-spacing: 0.5px;
+                animate color { duration: Motion.colour; }
+            }
+            Text {
+                text: root.date;
+                horizontal-alignment: center;
+                color: Theme.on-surface-variant;
+                font-size: 10px;
+                animate color { duration: Motion.colour; }
+            }
+        }
+
+        // ---- right: media, stats, volume, battery, power ------------------------------
+        HorizontalLayout {
+            x: parent.width - self.width - 6px;
+            width: self.preferred-width;
+            spacing: 6px;
+            alignment: end;
+
+            // Now-playing chip; its width springs open when media appears.
+            media := Rectangle {
+                property <bool> on: root.show-media && root.media-active;
+                y: (parent.height - self.height) / 2;
+                height: 32px;
+                width: self.on ? 250px : 0px;
+                opacity: self.on ? 1 : 0;
+                clip: true;
+                border-radius: self.height / 2;
+                background: ma.has-hover ? Theme.secondary-container : Theme.surface-container-high;
+                animate width { duration: 620ms; easing: cubic-bezier(0.34, 1.25, 0.64, 1); }
+                animate opacity { duration: 300ms; }
+                animate background { duration: Motion.fast; }
+
+                ma := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.open-dashboard(1); }
+                }
+                HorizontalLayout {
+                    padding-left: 4px;
+                    padding-right: 6px;
+                    spacing: 8px;
+                    // Spinning "vinyl" album art.
+                    Rectangle {
+                        width: 24px;
+                        height: 24px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 12px;
+                        clip: true;
+                        background: Theme.primary-container;
+                        Image {
+                            width: parent.width;
+                            height: parent.height;
+                            visible: root.media-has-art;
+                            source: root.media-art;
+                            image-fit: cover;
+                            transform-rotation: root.media-playing ? (animation-tick() / 9s) * 360deg : 0deg;
+                        }
+                        Glyph {
+                            visible: !root.media-has-art;
+                            text: "\u{E8D6}";
+                            font-size: 11px;
+                            color: Theme.on-primary-container;
+                        }
+                    }
+                    if root.show-meter: Spectrum {
+                        width: 20px;
+                        height: 16px;
+                        y: (parent.height - self.height) / 2;
+                        bands: root.meter;
+                        gap: 2px;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        font-size: 11px;
+                        font-weight: 600;
+                        color: Theme.on-surface;
+                        text: root.media-artist == "" ? root.media-title : root.media-title + "  ·  " + root.media-artist;
+                    }
+                    IconButton {
+                        size: 24px;
+                        glyph-size: 11px;
+                        y: (parent.height - self.height) / 2;
+                        glyph: root.media-playing ? "\u{E769}" : "\u{E768}";
+                        clicked => { root.media-toggle(); }
+                    }
+                }
+            }
+
+            StatPill {
+                y: (parent.height - self.height) / 2;
+                glyph: "\u{E9D9}";
+                label: "CPU " + round(root.cpu * 100) + "%";
+                value: root.cpu;
+            }
+            StatPill {
+                y: (parent.height - self.height) / 2;
+                glyph: "\u{E964}";
+                label: root.mem-label;
+                value: root.mem;
+            }
+            StatPill {
+                y: (parent.height - self.height) / 2;
+                glyph: root.muted ? "\u{E74F}" : "\u{E767}";
+                label: root.muted ? "Muted" : round(root.volume * 100) + "%";
+                value: root.muted ? 0 : root.volume;
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle-mute(); }
+                    scroll-event(e) => {
+                        root.volume-step(e.delta-y > 0px ? 1 : -1);
+                        accept
+                    }
+                }
+            }
+            if root.has-battery: StatPill {
+                y: (parent.height - self.height) / 2;
+                glyph: root.charging ? "\u{E945}" : "\u{E83F}";
+                label: root.battery + "%";
+                value: root.battery / 100;
+            }
+            IconButton {
+                y: (parent.height - self.height) / 2;
+                size: 32px;
+                glyph: "\u{E7E8}";
+                clicked => { root.open-dashboard(2); }
             }
         }
     }
