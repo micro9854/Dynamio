@@ -80,6 +80,8 @@ pub struct DockItem {
     /// Executable path, empty when unknown (used for pinning).
     pub exe: String,
     pub windows: usize,
+    /// The app's top-level windows (for the minimize animation's target).
+    pub hwnds: Vec<isize>,
     pub focused: bool,
 }
 

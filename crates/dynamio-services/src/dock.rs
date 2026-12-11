@@ -49,7 +49,6 @@ pub fn spawn(settings: Settings, sink: Sink) -> Sender<Cmd> {
             let mut icon_cache: HashMap<String, Option<Arc<ArtImage>>> = HashMap::new();
             let mut order: Vec<String> = Vec::new();
             let mut last_items: Option<Vec<DockItem>> = None;
-            let mut last_fullscreen = false;
             let mut groups: Vec<Group> = Vec::new();
             let mut cycle: HashMap<String, usize> = HashMap::new();
             let mut wait = Duration::ZERO;
@@ -110,11 +109,6 @@ pub fn spawn(settings: Settings, sink: Sink) -> Sender<Cmd> {
                 if settings.taskbar == TaskbarMode::Hidden {
                     taskbar::keep_hidden();
                 }
-                let fs = apps::foreground_is_fullscreen(me);
-                if fs != last_fullscreen {
-                    last_fullscreen = fs;
-                    sink(ServiceEvent::Fullscreen(fs));
-                }
 
                 groups = build_groups(&settings.pinned, &apps::app_windows(me), &mut order);
                 let fg = apps::foreground();
@@ -134,6 +128,7 @@ pub fn spawn(settings: Settings, sink: Sink) -> Sender<Cmd> {
                             // Frame-hosted (UWP) windows share one host exe: not pinnable.
                             exe: if g.key.starts_with("hwnd:") { String::new() } else { g.exe.clone() },
                             windows: g.windows.len(),
+                            hwnds: g.windows.clone(),
                             focused: g.windows.contains(&fg),
                         }
                     })

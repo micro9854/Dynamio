@@ -24,7 +24,7 @@ export_scheme = true       # write scheme.json next to this file for other apps
 enabled = true
 style = "floating"         # floating | islands | edge
 auto_hide = false          # slide away until the mouse touches the top edge
-hide_in_fullscreen = false # true: also slide away over fullscreen apps (the dock always does, until hovered)
+hide_in_fullscreen = true  # hide at once over fullscreen apps: videos, games (the dock too, until hovered)
 height = 44
 margin = 8
 click_through = false
@@ -44,6 +44,7 @@ windows_taskbar = "hidden"   # visible | autohide | hidden  (restored when Dynam
 auto_hide = false
 reserve_space = true
 icon_size = 44
+minimize_animation = true    # minimized windows pour into their dock icon
 # Click: focus / minimize / cycle windows.  Middle-click: open a new window.
 # Running apps appear after the pinned ones.
 

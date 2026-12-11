@@ -49,6 +49,8 @@ pub struct DockConfig {
     /// Keep maximized windows from going under the dock.
     pub reserve_space: bool,
     pub icon_size: u32,
+    /// Minimized windows bend and pour into their dock icon (macOS "genie").
+    pub minimize_animation: bool,
     pub pinned: Vec<AppSpec>,
 }
 
@@ -60,6 +62,7 @@ impl Default for DockConfig {
             auto_hide: false,
             reserve_space: true,
             icon_size: 44,
+            minimize_animation: true,
             pinned: vec![AppSpec {
                 name: "File Explorer".into(),
                 command: "explorer.exe".into(),
@@ -175,7 +178,7 @@ pub struct BarConfig {
     pub style: BarStyle,
     /// Slide away until the mouse touches the top edge (gives the space back to apps).
     pub auto_hide: bool,
-    /// Slide away while a fullscreen app (game, video) is in front. Off: the bar stays.
+    /// Get out of the way the moment a fullscreen app (game, video) is in front. Off: the bar stays.
     pub hide_in_fullscreen: bool,
 }
 
@@ -217,7 +220,7 @@ impl Default for BarConfig {
             tray: true,
             style: BarStyle::Floating,
             auto_hide: false,
-            hide_in_fullscreen: false,
+            hide_in_fullscreen: true,
         }
     }
 }

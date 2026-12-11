@@ -45,6 +45,10 @@ impl Services {
         } else {
             dynamio_win::taskbar::restore_if_needed();
         }
+        {
+            let sink = sink.clone();
+            dynamio_win::fullscreen::watch(move |fs| sink(ServiceEvent::Fullscreen(fs)));
+        }
         let mut s = Self {
             dock: dock::spawn(dock_settings.clone(), sink.clone()),
             wallpapers: wallpapers::spawn(sink.clone()),

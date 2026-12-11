@@ -278,6 +278,7 @@ impl App {
     }
 
     fn quit(&self) {
+        dynamio_win::genie::stop();
         let _ = self.bar.hide();
         let _ = self.drawer.hide();
         let _ = self.dock.hide();
@@ -924,6 +925,7 @@ impl App {
 
     fn apply_dock(&mut self, items: Vec<DockItem>) {
         let count_changed = items.len() != self.dock_keys.len();
+        let old_keys = std::mem::take(&mut self.dock_keys);
         self.dock_keys = items.iter().map(|i| i.key.clone()).collect();
         self.dock_items = items.clone();
         let icons = &mut self.dock_icons;
@@ -959,12 +961,46 @@ impl App {
                     self.dock_model.set_row_data(i, r);
                 }
             }
-        } else {
+        } else if !splice_rows(&self.dock_model, &old_keys, &self.dock_keys, &rows) {
             self.dock_model.set_vec(rows);
         }
         if count_changed {
             self.place_dock();
         }
+        self.update_genie_targets();
+    }
+
+    /// Tells the minimize animation where each app's icon is on screen. Windows of apps
+    /// without an icon, or while the dock is away, pour into the bottom centre.
+    fn update_genie_targets(&self) {
+        let m = monitor::primary_monitor();
+        let s = m.scale;
+        let icon = self.cfg.dock.icon_size.clamp(16, 128) as f32;
+        let fallback = monitor::Rect {
+            x: m.full.x + m.full.w / 2 - (icon * s / 2.0) as i32,
+            y: m.full.y + m.full.h - (icon * s) as i32 - (8.0 * s) as i32,
+            w: (icon * s) as i32,
+            h: (icon * s) as i32,
+        };
+        dynamio_win::genie::set_fallback(fallback);
+        let mut map = HashMap::new();
+        if self.cfg.dock.enabled && !self.dock_win_hidden && !self.dock.get_away() {
+            let r = self.dock_rect();
+            let n = self.dock_items.len() as f32;
+            let gap = 6.0;
+            // Mirrors the pill layout in dock.slint (un-magnified).
+            let base = 20.0 + icon + 1.0 + n * icon + (n + 1.0) * gap;
+            let x0 = r.x as f32 + (r.w as f32 - base * s) / 2.0 + 10.0 * s;
+            let y = r.y as f32 + r.h as f32 - (9.0 + icon) * s;
+            for (i, it) in self.dock_items.iter().enumerate() {
+                let x = x0 + (icon + gap + 1.0 + gap + i as f32 * (icon + gap)) * s;
+                let rect = monitor::Rect { x: x as i32, y: y as i32, w: (icon * s) as i32, h: (icon * s) as i32 };
+                for &h in &it.hwnds {
+                    map.insert(h, rect);
+                }
+            }
+        }
+        dynamio_win::genie::set_targets(map);
     }
 
     /// An icon was dragged from `from` to `to`. Pinned apps reorder within the pinned group
@@ -988,12 +1024,11 @@ impl App {
         self.dock_items.insert(dest, item);
         let key = self.dock_keys.remove(from);
         self.dock_keys.insert(dest, key);
-        let mut rows: Vec<DockEntry> = (0..self.dock_model.row_count()).filter_map(|i| self.dock_model.row_data(i)).collect();
-        if from < rows.len() {
-            let row = rows.remove(from);
-            rows.insert(dest.min(rows.len()), row);
-            self.dock_model.set_vec(rows);
+        if from < self.dock_model.row_count() {
+            let row = self.dock_model.remove(from);
+            self.dock_model.insert(dest.min(self.dock_model.row_count()), row);
         }
+        self.update_genie_targets();
 
         let result = match it.pin_index {
             Some(p) => crate::config_file::move_pinned(&self.cfg_path, p, dest),
@@ -1171,9 +1206,18 @@ impl App {
                 appbar::release(h);
             }
             let _ = self.dock.hide();
+            dynamio_win::genie::stop();
             return;
         }
         self.dock.set_icon_size(d.icon_size.clamp(16, 128) as f32);
+        if d.minimize_animation {
+            if let Ok(h) = win::hwnd_of(&self.dock.window().window_handle()) {
+                dynamio_win::genie::set_dock(h.0 as isize);
+            }
+            dynamio_win::genie::start();
+        } else {
+            dynamio_win::genie::stop();
+        }
         self.place_dock();
         if let Err(e) = self.dock.show() {
             log::error!("show dock: {e}");
@@ -1436,6 +1480,12 @@ impl App {
         let dock_away = (self.cfg.dock.auto_hide || self.fullscreen) && now > self.dock_reveal_until;
 
         if self.cfg.bar.enabled {
+            if bar_away && self.fullscreen && self.cfg.bar.hide_in_fullscreen && !self.bar_win_hidden {
+                // Over a video or game: gone this frame, no slide.
+                self.bar.set_away(true);
+                let _ = self.bar.hide();
+                self.bar_win_hidden = true;
+            }
             if bar_away != self.bar.get_away() {
                 self.bar.set_away(bar_away);
                 if bar_away {
@@ -1458,6 +1508,7 @@ impl App {
         if self.cfg.dock.enabled {
             if dock_away != self.dock.get_away() {
                 self.dock.set_away(dock_away);
+                self.update_genie_targets();
                 if dock_away {
                     Timer::single_shot(Duration::from_millis(550), || {
                         with_app(|a| {
@@ -2057,4 +2108,27 @@ fn set_theme(g: &Theme<'_>, t: &ThemeTokens, a: &Appearance) {
     g.set_radius(a.radius.max(0.0));
     g.set_font(a.font.as_str().into());
     g.set_icon_font(a.icon_font.as_str().into());
+}
+
+/// Brings `model` (rows for `old` keys) to `new` by removing and inserting rows, so rows
+/// that stay keep their animation state. False if the surviving keys changed order.
+fn splice_rows(model: &VecModel<DockEntry>, old: &[String], new: &[String], rows: &[DockEntry]) -> bool {
+    let kept_old: Vec<&String> = old.iter().filter(|k| new.contains(k)).collect();
+    let kept_new: Vec<&String> = new.iter().filter(|k| old.contains(k)).collect();
+    if kept_old != kept_new || model.row_count() != old.len() {
+        return false;
+    }
+    for i in (0..old.len()).rev() {
+        if !new.contains(&old[i]) {
+            model.remove(i);
+        }
+    }
+    for (i, k) in new.iter().enumerate() {
+        if !old.contains(k) {
+            model.insert(i, rows[i].clone());
+        } else if model.row_data(i).as_ref() != Some(&rows[i]) {
+            model.set_row_data(i, rows[i].clone());
+        }
+    }
+    true
 }

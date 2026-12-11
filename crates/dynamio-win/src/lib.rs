@@ -7,6 +7,8 @@ pub mod apps;
 pub mod audio;
 pub mod desktops;
 pub mod hotkey;
+pub mod fullscreen;
+pub mod genie;
 pub mod icons;
 pub mod instance;
 pub mod display;
