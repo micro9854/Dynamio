@@ -42,6 +42,7 @@ fn main() -> anyhow::Result<()> {
     let walls = WallpaperWindow::new()?;
     let menu = MenuWindow::new()?;
     let transition = TransitionWindow::new()?;
+    let keys = KeybindsWindow::new()?;
 
     // Never leave the user without a taskbar, even if we crash.
     let default_hook = std::panic::take_hook();
@@ -50,7 +51,7 @@ fn main() -> anyhow::Result<()> {
         default_hook(info);
     }));
 
-    app::App::install(cfg, cfg_path, bar, drawer, dock, walls, menu, transition)?;
+    app::App::install(cfg, cfg_path, bar, drawer, dock, walls, menu, transition, keys)?;
     dynamio_win::instance::on_quit_request(|| {
         let _ = slint::invoke_from_event_loop(app::quit);
     });

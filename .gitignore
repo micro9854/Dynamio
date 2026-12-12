@@ -10,3 +10,7 @@ marketing/*/fonts/*.ttf
 marketing/*/audio/*.wav
 # frames of a third-party reference video
 marketing/*/docs/reference/*.png
+# the supplied music tracks (third-party songs)
+marketing/*/audio/src/
+# local app logs
+/logs/

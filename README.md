@@ -42,10 +42,14 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for design, crate layout and mi
   | Win + Shift + T | tiling on/off |
   | Win + 1 … 9 | go to that virtual desktop (made if it doesn't exist yet, like Linux workspaces) |
   | Win + left-drag | move the window from anywhere inside it (drop a tiled one on another to swap) |
+  | Win + / | show every shortcut in a floating window (Esc or Win + / closes it) |
 * **Focus follows mouse**: point at a window to type in it, no click needed (it holds off
   during drags, menus and Alt+Tab). The window under the pointer gets a border in the
   wallpaper palette's accent colour (Windows 11).
 * **Every desktop**: the bar, dock and one wallpaper follow you across virtual desktops.
+* **Sliding desktops**: switching desktops (Win + 1 … 9 or the bar) slides the windows out
+  and the next desktop's in from the side, Hyprland-style, while the bar and wallpaper stay
+  put. Set `desktop_slide = false` under `[windows]` for Windows' own switch.
 * **Win key** opens the launcher (Win+key shortcuts still work). Turn it off in Settings.
 * **Settings page**: bar style, auto-hide, Windows taskbar (visible / auto-hide / hidden),
   dock, theme, visualizer, Win key, tiling, focus follows mouse, and display resolution with a 15 s "keep or revert".
@@ -90,6 +94,7 @@ cargo test --workspace
 |---|---|
 | Win (tap), Win+Alt+Space | Toggle dashboard (Launcher page) |
 | Win+Alt+W | Toggle wallpaper picker |
+| Win+/ | Show all keyboard shortcuts |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous page |
 | ↑ ↓ Tab, Enter | Pick and launch (Launcher) |
 | Space, ← → | Play/pause, previous/next (Media) |

@@ -72,6 +72,8 @@ static SETTINGS: Mutex<Option<Settings>> = Mutex::new(None);
 static CMDS: Mutex<Vec<Cmd>> = Mutex::new(Vec::new());
 /// Drags done by Dynamio itself (Win+drag), which fire no move/size events: (hwnd, started).
 static DRAGS: Mutex<Vec<(isize, bool)>> = Mutex::new(Vec::new());
+/// Set while something else (the desktop slide) is moving windows: events wait until it's over.
+static HOLD: AtomicBool = AtomicBool::new(false);
 
 /// "Something is queued": events, commands or new settings.
 const WM_WAKE: u32 = WM_APP + 0x31;
@@ -136,6 +138,15 @@ pub fn command(c: Cmd) {
 
 /// A window drag that Windows doesn't report (Win+drag): treat it like a title-bar drag,
 /// so a tiled window swaps with the one it's dropped on, or returns to its tile.
+/// Holds the tiler still while another part of Dynamio moves windows on purpose (the desktop
+/// slide); releasing it catches up on everything that happened meanwhile.
+pub fn hold(on: bool) {
+    HOLD.store(on, Ordering::SeqCst);
+    if !on {
+        wake();
+    }
+}
+
 pub fn drag(hwnd: isize, started: bool) {
     if !is_running() {
         return;
@@ -344,6 +355,9 @@ fn process() -> bool {
         return false;
     }
     WOKEN.with(|w| *w.borrow_mut() = false);
+    if HOLD.load(Ordering::SeqCst) {
+        return true; // events stay queued until the hold ends
+    }
     let mut events = EVENTS.with(|q| std::mem::take(&mut *q.borrow_mut()));
     events.extend(
         std::mem::take(&mut *DRAGS.lock().unwrap())
@@ -436,7 +450,7 @@ fn scaled_about_centre(r: Rect, k: f32) -> Rect {
 
 /// Hyprland's default window curve, cubic-bezier(0.05, 0.9, 0.1, 1.05): a fast start that
 /// settles with the slightest overshoot.
-fn ease(t: f32) -> f32 {
+pub(crate) fn ease(t: f32) -> f32 {
     let (x1, y1, x2, y2) = (0.05f32, 0.9f32, 0.1f32, 1.05f32);
     let bez = |a: f32, b: f32, s: f32| 3.0 * a * s * (1.0 - s).powi(2) + 3.0 * b * s * s * (1.0 - s) + s.powi(3);
     let t = t.clamp(0.0, 1.0);

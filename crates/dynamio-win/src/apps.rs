@@ -55,6 +55,24 @@ unsafe extern "system" fn collect(h: HWND, lparam: LPARAM) -> BOOL {
 
 /// True for a top-level window that belongs on a taskbar (not owned by `skip_pid`).
 pub fn is_app_window(h: isize, skip_pid: u32) -> bool {
+    app_window(h, skip_pid, false)
+}
+
+/// Like [`is_app_window`], but also counts windows hidden because they're on another
+/// virtual desktop.
+pub fn is_app_window_any_desktop(h: isize, skip_pid: u32) -> bool {
+    app_window(h, skip_pid, true)
+}
+
+fn app_window(h: isize, skip_pid: u32, other_desktops: bool) -> bool {
+    let cloak = {
+        let mut c: u32 = 0;
+        unsafe {
+            let _ = DwmGetWindowAttribute(hwnd(h), DWMWA_CLOAKED, &mut c as *mut u32 as *mut c_void, 4);
+        }
+        c
+    };
+    let hidden = if other_desktops { cloak & !2 != 0 } else { cloak != 0 }; // 2 = DWM_CLOAKED_SHELL
     let h = hwnd(h);
     unsafe {
         if !IsWindowVisible(h).as_bool() {
@@ -66,7 +84,7 @@ pub fn is_app_window(h: isize, skip_pid: u32) -> bool {
         if !app_window && (owned || ex & WS_EX_TOOLWINDOW.0 != 0 || ex & WS_EX_NOACTIVATE.0 != 0) {
             return false;
         }
-        if is_cloaked(h.0 as isize) || GetWindowTextLengthW(h) == 0 {
+        if hidden || GetWindowTextLengthW(h) == 0 {
             return false;
         }
         if matches!(class_name(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {

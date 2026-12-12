@@ -44,6 +44,8 @@ pub struct WindowsConfig {
     pub border_color: String,
     /// Win+1..9 switch virtual desktops (made on demand, like Linux workspaces).
     pub desktop_keys: bool,
+    /// Switching desktops slides the windows out and the next desktop's in, Hyprland-style.
+    pub desktop_slide: bool,
     /// Hold Win and drag anywhere in a window to move it.
     pub win_drag: bool,
     /// Shortcuts. Modifiers: Ctrl, Alt, Shift, Win. Keys also include Left/Right/Up/Down.
@@ -80,6 +82,7 @@ impl Default for WindowsConfig {
             hover_border: true,
             border_color: String::new(),
             desktop_keys: true,
+            desktop_slide: true,
             win_drag: true,
             focus_left: s("Win+Left"),
             focus_right: s("Win+Right"),
@@ -182,13 +185,15 @@ pub struct General {
     pub hotkey: String,
     /// Opens/closes the wallpaper picker. Empty disables it.
     pub wallpaper_hotkey: String,
+    /// Shows a floating list of every shortcut. Empty disables it.
+    pub keybinds_hotkey: String,
     /// Tapping the Windows key on its own opens the launcher instead of Start.
     pub win_key_opens_launcher: bool,
 }
 
 impl Default for General {
     fn default() -> Self {
-        Self { hotkey: "Win+Alt+Space".into(), wallpaper_hotkey: "Win+Alt+W".into(), win_key_opens_launcher: true }
+        Self { hotkey: "Win+Alt+Space".into(), wallpaper_hotkey: "Win+Alt+W".into(), keybinds_hotkey: "Win+/".into(), win_key_opens_launcher: true }
     }
 }
 

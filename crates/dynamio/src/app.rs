@@ -3,7 +3,10 @@
 
 use crate::launcher::{self, Action, Builtin, Entry};
 use crate::wipe;
-use crate::{AppEntry, BarWindow, TrayEntry, DockEntry, DockWindow, DrawerWindow, MenuItem, MenuWindow, Theme, TransitionWindow, WallCard, WallpaperWindow};
+use crate::{
+    AppEntry, BarWindow, DockEntry, DockWindow, DrawerWindow, KeyRow, KeybindsWindow, MenuItem, MenuWindow, Theme, TransitionWindow,
+    TrayEntry, WallCard, WallpaperWindow,
+};
 use dynamio_core::WallThumb;
 use dynamio_services::wallpapers::CardSize;
 use dynamio_core::config::{Appearance, Backdrop, BarStyle, Config, TaskbarMode};
@@ -107,6 +110,11 @@ pub struct App {
     wall_styled: bool,
     wall_timer: Timer,
     wall_card_px: Option<CardSize>,
+    keys: KeybindsWindow,
+    keys_open: bool,
+    keys_was_foreground: bool,
+    keys_styled: bool,
+    keys_timer: Timer,
     modes: Vec<Mode>,
     mode_countdown: i32,
     mode_timer: Timer,
@@ -153,6 +161,7 @@ impl App {
         walls: WallpaperWindow,
         menu: MenuWindow,
         transition: TransitionWindow,
+        keys: KeybindsWindow,
     ) -> anyhow::Result<()> {
         let sink: Sink = Arc::new(|ev: ServiceEvent| {
             let _ = slint::invoke_from_event_loop(move || with_app(|app| app.handle(ev)));
@@ -210,6 +219,11 @@ impl App {
             wall_styled: false,
             wall_timer: Timer::default(),
             wall_card_px: None,
+            keys,
+            keys_open: false,
+            keys_was_foreground: false,
+            keys_styled: false,
+            keys_timer: Timer::default(),
             modes: Vec::new(),
             mode_countdown: 0,
             mode_timer: Timer::default(),
@@ -305,6 +319,7 @@ impl App {
         w.on_select(|i| defer(move |a| a.wall_select(i)));
         w.on_apply(|i| defer(move |a| a.wall_apply(i)));
         w.on_close_requested(|| defer(|a| a.close_wallpapers()));
+        self.keys.on_close_requested(|| defer(|a| a.close_keybinds()));
         w.on_mood_picked(|m| {
             defer(move |a| {
                 a.walls.set_mood(m);
@@ -458,10 +473,102 @@ impl App {
                     self.open_wallpapers();
                 }
             }
+            ServiceEvent::Hotkey(HotkeyAction::ToggleKeybinds) => {
+                if self.keys_open {
+                    self.close_keybinds();
+                } else {
+                    self.open_keybinds();
+                }
+            }
             ServiceEvent::Dock(items) => self.apply_dock(items),
             ServiceEvent::Tray(icons) => self.apply_tray(icons),
             ServiceEvent::Fullscreen(fs) => self.apply_fullscreen(fs),
         }
+    }
+
+    // ---- shortcut sheet (Win + /) ---------------------------------------------------------
+
+    fn open_keybinds(&mut self) {
+        if self.drawer_open {
+            self.close_drawer();
+        }
+        if self.wall_open {
+            self.close_wallpapers();
+        }
+        self.keys_timer.stop();
+        let (left, right) = keybind_rows(&self.cfg);
+        // Size the window to the rows (logical px, as laid out in keybinds.slint).
+        let col = |rows: &[KeyRow]| rows.iter().map(|r| if r.header { 40.0 } else { 36.0 }).sum::<f32>();
+        let pad = self.keys.get_pad();
+        let lw = 2.0 * pad + 2.0 * 26.0 + 2.0 * 340.0 + 36.0;
+        let lh = 2.0 * pad + 22.0 + 30.0 + 10.0 + 1.0 + 10.0 + col(&left).max(col(&right)) + 26.0;
+        let m = monitor::primary_monitor();
+        let (w, h) = ((lw * m.scale).round() as i32, (lh * m.scale).round() as i32);
+        self.keys.window().set_size(PhysicalSize::new(w as u32, h as u32));
+        self.keys.window().set_position(PhysicalPosition::new(m.full.x + (m.full.w - w) / 2, m.full.y + (m.full.h - h) / 2));
+        self.keys.set_left(ModelRc::new(VecModel::from(left)));
+        self.keys.set_right(ModelRc::new(VecModel::from(right)));
+        let hint = match self.cfg.general.keybinds_hotkey.trim() {
+            "" => "Esc to close".to_string(),
+            k => format!("Esc or {} to close", k.replace('+', " + ")),
+        };
+        self.keys.set_close_hint(hint.into());
+        if let Err(e) = self.keys.show() {
+            log::error!("show shortcuts: {e}");
+            return;
+        }
+        self.keys_open = true;
+        self.keys_was_foreground = false;
+        style_when_ready(Surface::Keys, 0);
+        self.keys.invoke_focus_keys();
+        Timer::single_shot(Duration::from_millis(16), || with_app(|a| a.keys.set_open(a.keys_open)));
+        // As with the picker: releasing Win can hand focus back to the shell for a moment, so
+        // take it back at first; after that, losing focus (a click elsewhere) closes the sheet.
+        let opened = Instant::now();
+        self.keys_timer.start(TimerMode::Repeated, Duration::from_millis(150), move || {
+            with_app(|a| {
+                if !a.keys_open {
+                    return;
+                }
+                let handle = a.keys.window().window_handle();
+                if win::is_foreground(&handle) {
+                    a.keys_was_foreground = true;
+                } else if opened.elapsed() < Duration::from_millis(1200) {
+                    win::focus(&handle);
+                } else if a.keys_was_foreground {
+                    a.close_keybinds();
+                }
+            })
+        });
+    }
+
+    fn close_keybinds(&mut self) {
+        if !self.keys_open {
+            return;
+        }
+        self.keys_open = false;
+        self.keys_timer.stop();
+        self.keys.set_open(false);
+        let keys = self.keys.as_weak();
+        Timer::single_shot(Duration::from_millis(300), move || {
+            if let Some(k) = keys.upgrade() {
+                if !k.get_open() {
+                    let _ = k.hide();
+                }
+            }
+        });
+    }
+
+    fn style_keys(&self) -> bool {
+        let handle = self.keys.window().window_handle();
+        if win::hwnd_of(&handle).is_err() {
+            return false;
+        }
+        let style = win::OverlayStyle { round_corners: false, ..self.overlay_style(Backdrop::None, false, false) };
+        if let Err(e) = win::apply_overlay_style(&handle, &style) {
+            log::warn!("shortcut sheet styling failed: {e:#}");
+        }
+        true
     }
 
     // ---- wallpaper picker ----------------------------------------------------------------
@@ -1220,6 +1327,7 @@ impl App {
             dynamio_win::tiling::stop();
         }
         dynamio_win::focus::start(w.focus_follows_mouse, w.focus_delay_ms.min(2000), w.hover_border);
+        dynamio_win::deskslide::set_enabled(w.desktop_slide);
         if w.win_drag {
             dynamio_win::windrag::start();
         } else {
@@ -1318,6 +1426,7 @@ impl App {
         set_theme(&self.drawer.global::<Theme>(), &self.theme, &self.cfg.appearance);
         set_theme(&self.dock.global::<Theme>(), &self.theme, &self.cfg.appearance);
         set_theme(&self.walls.global::<Theme>(), &self.theme, &self.cfg.appearance);
+        set_theme(&self.keys.global::<Theme>(), &self.theme, &self.cfg.appearance);
         set_theme(&self.menu.global::<Theme>(), &self.theme, &self.cfg.appearance);
         set_theme(&self.transition.global::<Theme>(), &self.theme, &self.cfg.appearance);
         let t = &self.theme;
@@ -2046,6 +2155,7 @@ enum Surface {
     Walls,
     Menu,
     Transition,
+    Keys,
 }
 
 /// Slint (on winit 0.30) creates native windows lazily inside the event loop, so the HWND
@@ -2079,6 +2189,11 @@ fn style_when_ready(surface: Surface, attempt: u32) {
                     return;
                 }
                 Surface::Transition => a.style_transition(),
+                Surface::Keys if a.keys_styled => {
+                    win::focus(&a.keys.window().window_handle());
+                    return;
+                }
+                Surface::Keys => a.style_keys(),
             };
             if !done {
                 if attempt < 120 {
@@ -2101,6 +2216,10 @@ fn style_when_ready(surface: Surface, attempt: u32) {
                     a.menu_styled = true;
                     win::focus(&a.menu.window().window_handle());
                 }
+                Surface::Keys => {
+                    a.keys_styled = true;
+                    win::focus(&a.keys.window().window_handle());
+                }
                 Surface::Walls => {
                     a.wall_styled = true;
                     win::focus(&a.walls.window().window_handle());
@@ -2119,6 +2238,101 @@ fn style_when_ready(surface: Surface, attempt: u32) {
             log::debug!("{surface:?} styled after {attempt} retries");
         });
     });
+}
+
+/// The shortcut sheet's two columns, built from the live config so rebound keys show as set.
+fn keybind_rows(cfg: &Config) -> (Vec<KeyRow>, Vec<KeyRow>) {
+    fn cap(part: &str) -> String {
+        match part.trim().to_ascii_uppercase().as_str() {
+            "LEFT" => "←".into(),
+            "RIGHT" => "→".into(),
+            "UP" => "↑".into(),
+            "DOWN" => "↓".into(),
+            "CTRL" | "CONTROL" => "Ctrl".into(),
+            "WIN" | "SUPER" | "META" => "Win".into(),
+            "SHIFT" => "Shift".into(),
+            "ALT" => "Alt".into(),
+            "SPACE" => "Space".into(),
+            "ENTER" | "RETURN" => "Enter".into(),
+            "ESC" | "ESCAPE" => "Esc".into(),
+            "TAB" => "Tab".into(),
+            "BACKQUOTE" | "GRAVE" => "`".into(),
+            "SLASH" => "/".into(),
+            _ => part.trim().to_string(),
+        }
+    }
+    fn caps(spec: &str) -> Vec<String> {
+        // "Win+/" and "Ctrl++" style: split on '+' but keep a trailing '+' key
+        let mut v: Vec<String> = spec.split('+').filter(|p| !p.trim().is_empty()).map(cap).collect();
+        if spec.trim_end().ends_with("++") {
+            v.push("+".into());
+        }
+        v
+    }
+    fn row(label: &str, keys: Vec<String>) -> KeyRow {
+        KeyRow {
+            header: false,
+            label: label.into(),
+            keys: ModelRc::new(VecModel::from(keys.into_iter().map(SharedString::from).collect::<Vec<_>>())),
+        }
+    }
+    fn head(label: &str) -> KeyRow {
+        KeyRow { header: true, label: label.to_uppercase().into(), keys: ModelRc::default() }
+    }
+    fn bind(out: &mut Vec<KeyRow>, label: &str, spec: &str) {
+        if !spec.trim().is_empty() {
+            out.push(row(label, caps(spec)));
+        }
+    }
+    // Four arrow shortcuts that share their modifiers become one row: "Win + Shift + ←→↑↓".
+    fn arrows(out: &mut Vec<KeyRow>, label: &str, specs: [&str; 4]) {
+        let mods = |s: &str| s.rsplit_once('+').map(|(m, _)| m.trim().to_ascii_uppercase());
+        let m0 = mods(specs[0]);
+        if m0.is_some() && specs.iter().all(|s| mods(s) == m0) {
+            let mut k = caps(specs[0]);
+            k.pop();
+            k.push("← ↑ ↓ →".into());
+            out.push(row(label, k));
+        } else {
+            for (s, dir) in specs.iter().zip(["left", "right", "up", "down"]) {
+                bind(out, &format!("{label} {dir}"), s);
+            }
+        }
+    }
+
+    let g = &cfg.general;
+    let w = &cfg.windows;
+    let mut left = vec![head("Dynamio")];
+    if g.win_key_opens_launcher {
+        left.push(row("Launcher (tap)", vec!["Win".into()]));
+    }
+    bind(&mut left, "Dashboard", &g.hotkey);
+    bind(&mut left, "Wallpaper picker", &g.wallpaper_hotkey);
+    bind(&mut left, "This list", &g.keybinds_hotkey);
+    if w.desktop_keys {
+        left.push(head("Desktops"));
+        left.push(row("Go to desktop 1 to 9", vec!["Win".into(), "1…9".into()]));
+    }
+    left.push(head("In the dashboard"));
+    left.push(row("Next / previous page", vec!["Ctrl".into(), "Tab".into()]));
+    left.push(row("Play / pause (Media)", vec!["Space".into()]));
+    left.push(row("Previous / next track", vec!["←".into(), "→".into()]));
+    left.push(row("Close", vec!["Esc".into()]));
+
+    let mut right = vec![head("Windows")];
+    if w.tiling {
+        arrows(&mut right, "Focus", [&w.focus_left, &w.focus_right, &w.focus_up, &w.focus_down]);
+        arrows(&mut right, "Swap", [&w.swap_left, &w.swap_right, &w.swap_up, &w.swap_down]);
+        arrows(&mut right, "Resize", [&w.grow_left, &w.grow_right, &w.grow_up, &w.grow_down]);
+        bind(&mut right, "Float / tile", &w.toggle_float);
+        bind(&mut right, "Side by side / stacked", &w.toggle_split);
+        bind(&mut right, "Maximize over the tiles", &w.maximize);
+    }
+    bind(&mut right, if w.tiling { "Tiling off" } else { "Tiling on" }, &w.toggle_tiling);
+    if w.win_drag {
+        right.push(row("Move a window", vec!["Win".into(), "Drag".into()]));
+    }
+    (left, right)
 }
 
 fn set_theme(g: &Theme<'_>, t: &ThemeTokens, a: &Appearance) {

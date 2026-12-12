@@ -71,10 +71,7 @@ pub fn spawn(interval_ms: u64, sink: Sink) -> Sender<Cmd> {
                             let _ = a.toggle_mute().map_err(|e| log::warn!("toggle mute: {e:#}"));
                         }
                     }
-                    Ok(Cmd::SwitchDesktop(to)) => {
-                        let from = desktops::current().current;
-                        desktops::switch(from, to);
-                    }
+                    Ok(Cmd::SwitchDesktop(to)) => desktops::go_to(to),
                     Ok(Cmd::Interval(ms)) => interval = Duration::from_millis(ms.max(100)),
                     Ok(Cmd::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
                     Err(RecvTimeoutError::Timeout) => {}

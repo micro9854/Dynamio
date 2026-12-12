@@ -2,9 +2,10 @@
 
 [general]
 # Opens the dashboard. Modifiers: Ctrl, Alt, Shift, Win.
-# Keys: A-Z, 0-9, F1-F24, Space, Enter, Tab, Esc, Backquote, Left, Right, Up, Down.
+# Keys: A-Z, 0-9, F1-F24, Space, Enter, Tab, Esc, Backquote, /, Left, Right, Up, Down.
 hotkey = "Win+Alt+Space"
 wallpaper_hotkey = "Win+Alt+W"   # opens the wallpaper picker ("" to disable)
+keybinds_hotkey = "Win+/"        # shows every shortcut in a floating window ("" to disable)
 win_key_opens_launcher = true   # tap Win alone to open the launcher (Win+key shortcuts still work)
 
 [appearance]
@@ -94,6 +95,7 @@ focus_delay_ms = 50        # how long the pointer rests on a window first
 hover_border = true        # colour the frame of the window under the pointer (Windows 11)
 border_color = ""          # "" = the wallpaper palette's accent, or "#rrggbb"
 desktop_keys = true        # Win+1..9 go to that virtual desktop, made if it doesn't exist yet
+desktop_slide = true       # switching desktops slides the windows out and the next ones in (Hyprland-style)
 win_drag = true            # hold Win and drag anywhere in a window to move it
 # Shortcuts ("" disables one). These take over Windows' own Win+Arrow snapping.
 focus_left = "Win+Left"

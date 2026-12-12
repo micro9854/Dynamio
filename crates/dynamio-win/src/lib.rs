@@ -6,6 +6,7 @@ pub mod autostart;
 pub mod apps;
 pub mod audio;
 pub mod desktops;
+pub mod deskslide;
 pub mod hotkey;
 pub mod focus;
 pub mod fullscreen;

@@ -109,6 +109,8 @@ pub struct WallThumb {
 pub enum HotkeyAction {
     ToggleDrawer,
     ToggleWallpapers,
+    /// The floating list of every keyboard shortcut.
+    ToggleKeybinds,
 }
 
 impl HotkeyAction {
@@ -116,6 +118,7 @@ impl HotkeyAction {
         match self {
             HotkeyAction::ToggleDrawer => 1,
             HotkeyAction::ToggleWallpapers => 2,
+            HotkeyAction::ToggleKeybinds => 3,
         }
     }
 
@@ -123,6 +126,7 @@ impl HotkeyAction {
         match id {
             1 => Some(HotkeyAction::ToggleDrawer),
             2 => Some(HotkeyAction::ToggleWallpapers),
+            3 => Some(HotkeyAction::ToggleKeybinds),
             _ => None,
         }
     }

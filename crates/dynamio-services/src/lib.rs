@@ -224,6 +224,7 @@ fn hotkey_specs(cfg: &Config) -> Vec<(i32, String)> {
     let mut v = vec![
         (HotkeyAction::ToggleDrawer.id(), cfg.general.hotkey.clone()),
         (HotkeyAction::ToggleWallpapers.id(), cfg.general.wallpaper_hotkey.clone()),
+        (HotkeyAction::ToggleKeybinds.id(), cfg.general.keybinds_hotkey.clone()),
     ];
     let w = &cfg.windows;
     // Window shortcuts only while tiling is on, so Windows keeps Win+arrows otherwise;

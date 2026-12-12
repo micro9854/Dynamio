@@ -102,6 +102,7 @@ pub fn vk_code(key: &str) -> Option<u32> {
         "TAB" => 0x09,
         "ESC" | "ESCAPE" => 0x1B,
         "BACKQUOTE" | "`" | "GRAVE" => 0xC0,
+        "SLASH" | "/" => 0xBF, // VK_OEM_2: the "/?" key on US layouts
         "HOME" => 0x24,
         "END" => 0x23,
         "PAUSE" => 0x13,
