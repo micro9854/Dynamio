@@ -26,9 +26,29 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for design, crate layout and mi
   fullscreen games and video.
 * **Bar styles**: *floating* (one rounded pill), *islands* (separate pills for each group) or
   *edge* (full width, flush with the screen edge). Bar and dock can each auto-hide.
+* **Tiling**, Hyprland-style (dwindle): each new window splits the focused one, and windows
+  slide into their tiles. Drag a window onto another to swap them, drag an edge to resize.
+  Maximized and fullscreen windows keep their tile and come back to it. Dialogs, fixed-size
+  and always-on-top windows float. Shortcuts (all changeable under `[windows]` in `config.toml`):
+
+  | Keys | Does |
+  |---|---|
+  | Win + arrows | focus the window in that direction |
+  | Win + Shift + arrows | swap with the window in that direction |
+  | Win + Alt + arrows | move the window's edge |
+  | Win + J | side by side ⇄ stacked |
+  | Win + Shift + Space | float the window, or tile it again |
+  | Win + F | maximize over the tiles, or put it back |
+  | Win + Shift + T | tiling on/off |
+  | Win + 1 … 9 | go to that virtual desktop (made if it doesn't exist yet, like Linux workspaces) |
+  | Win + left-drag | move the window from anywhere inside it (drop a tiled one on another to swap) |
+* **Focus follows mouse**: point at a window to type in it, no click needed (it holds off
+  during drags, menus and Alt+Tab). The window under the pointer gets a border in the
+  wallpaper palette's accent colour (Windows 11).
+* **Every desktop**: the bar, dock and one wallpaper follow you across virtual desktops.
 * **Win key** opens the launcher (Win+key shortcuts still work). Turn it off in Settings.
 * **Settings page**: bar style, auto-hide, Windows taskbar (visible / auto-hide / hidden),
-  dock, theme, visualizer, Win key, and display resolution with a 15 s "keep or revert".
+  dock, theme, visualizer, Win key, tiling, focus follows mouse, and display resolution with a 15 s "keep or revert".
   Changes are written to `config.toml` with your comments kept.
 * **Dashboard** (Win, or Win+Alt+Space), a panel that unfolds from the bar with three sliding pages:
   * **Launcher**: fuzzy search over your apps, Start Menu and built-in actions.

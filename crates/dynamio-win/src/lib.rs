@@ -7,6 +7,7 @@ pub mod apps;
 pub mod audio;
 pub mod desktops;
 pub mod hotkey;
+pub mod focus;
 pub mod fullscreen;
 pub mod genie;
 pub mod icons;
@@ -18,13 +19,16 @@ pub mod winkey;
 pub mod loopback;
 pub mod media;
 pub mod monitor;
+pub mod pin;
 pub mod power;
 pub mod shell;
 pub mod stats;
 pub mod system_theme;
+pub mod tiling;
 pub mod time;
 pub mod wallpaper;
 pub mod window;
+pub mod windrag;
 
 /// Initialises COM for the current thread (multi-threaded apartment). Safe to call repeatedly.
 pub fn com_init_mta() {

@@ -78,3 +78,125 @@ pub fn switch(from: usize, to: usize) {
         SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
     }
 }
+
+/// Goes to desktop `n` (0-based) the way Linux workspaces work: desktops that don't exist
+/// yet are made. Meant for Win+number, so it runs after the shortcut's key event is done and
+/// leaves the Win key (still held by the user) alone.
+pub fn go_to(n: usize) {
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        let d = current();
+        let win_held = crate::winkey::win_held();
+        let key = |vk: VIRTUAL_KEY, up: bool, ext: bool| {
+            let mut flags = KEYBD_EVENT_FLAGS(0);
+            if up {
+                flags |= KEYEVENTF_KEYUP;
+            }
+            if ext {
+                flags |= KEYEVENTF_EXTENDEDKEY;
+            }
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT { wVk: vk, wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: crate::winkey::MAGIC },
+                },
+            }
+        };
+        let tap = |inputs: &mut Vec<INPUT>, vk: VIRTUAL_KEY, ext: bool| {
+            inputs.push(key(vk, false, ext));
+            inputs.push(key(vk, true, ext));
+        };
+        let mut inputs = vec![key(VK_CONTROL, false, false)];
+        if !win_held {
+            inputs.push(key(VK_LWIN, false, true));
+        }
+        if n < d.count {
+            let arrow = if n > d.current { VK_RIGHT } else { VK_LEFT };
+            for _ in 0..n.abs_diff(d.current) {
+                tap(&mut inputs, arrow, true);
+            }
+        } else {
+            // To the last desktop, then make new ones (each new desktop opens as it's made).
+            for _ in 0..(d.count - 1).saturating_sub(d.current) {
+                tap(&mut inputs, VK_RIGHT, true);
+            }
+            for _ in 0..(n + 1 - d.count) {
+                tap(&mut inputs, VIRTUAL_KEY(b'D' as u16), false);
+            }
+        }
+        if inputs.len() == 1 {
+            return; // already there
+        }
+        if !win_held {
+            inputs.push(key(VK_LWIN, true, true));
+        }
+        inputs.push(key(VK_CONTROL, true, false));
+        unsafe {
+            SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        }
+    });
+}
+
+/// The current desktop's id, as Explorer records it.
+pub fn current_id() -> Option<windows::core::GUID> {
+    let b = read_binary(w!("CurrentVirtualDesktop"))?;
+    if b.len() < 16 {
+        return None;
+    }
+    Some(windows::core::GUID {
+        data1: u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+        data2: u16::from_le_bytes([b[4], b[5]]),
+        data3: u16::from_le_bytes([b[6], b[7]]),
+        data4: [b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]],
+    })
+}
+
+/// The wallpaper Windows 11 keeps for one virtual desktop, if it has its own.
+pub fn wallpaper_of(id: &windows::core::GUID) -> Option<String> {
+    use windows::Win32::System::Registry::RRF_RT_REG_SZ;
+    let key: Vec<u16> = format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops\Desktops\{{{id:?}}}")
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    let key = PCWSTR(key.as_ptr());
+    unsafe {
+        let mut size = 0u32;
+        if RegGetValueW(HKEY_CURRENT_USER, key, w!("Wallpaper"), RRF_RT_REG_SZ, None, None, Some(&mut size)) != ERROR_SUCCESS
+            || size < 4
+        {
+            return None;
+        }
+        let mut buf = vec![0u16; size as usize / 2];
+        let st = RegGetValueW(
+            HKEY_CURRENT_USER,
+            key,
+            w!("Wallpaper"),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr() as *mut c_void),
+            Some(&mut size),
+        );
+        if st != ERROR_SUCCESS {
+            return None;
+        }
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        let s = String::from_utf16_lossy(&buf[..len]);
+        (!s.is_empty()).then_some(s)
+    }
+}
+
+thread_local! {
+    static VDM: Option<windows::Win32::UI::Shell::IVirtualDesktopManager> = unsafe {
+        use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_APARTMENTTHREADED};
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        CoCreateInstance(&windows::Win32::UI::Shell::VirtualDesktopManager, None, CLSCTX_ALL).ok()
+    };
+}
+
+/// The virtual desktop a window belongs to (None if unknown, e.g. not shown yet).
+pub fn window_desktop(h: isize) -> Option<windows::core::GUID> {
+    VDM.with(|m| {
+        let id = unsafe { m.as_ref()?.GetWindowDesktopId(windows::Win32::Foundation::HWND(h as *mut c_void)).ok()? };
+        (id != windows::core::GUID::zeroed()).then_some(id)
+    })
+}

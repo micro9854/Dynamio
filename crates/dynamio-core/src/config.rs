@@ -18,6 +18,87 @@ pub struct Config {
     pub visualizer: VisualizerConfig,
     pub dock: DockConfig,
     pub wallpapers: WallpapersConfig,
+    pub windows: WindowsConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowsConfig {
+    /// Arrange windows in tiles, Hyprland-style (dwindle): each new window splits the focused one.
+    pub tiling: bool,
+    /// Gap between the screen edge and the windows, in logical px.
+    pub gaps_out: u32,
+    /// Gap between two windows, in logical px.
+    pub gaps_in: u32,
+    /// Length of the slide when windows move into their tiles (0 = instant).
+    pub animation_ms: u32,
+    /// Apps (exe names like "Calculator.exe" or "calc*") that always float.
+    pub float_apps: Vec<String>,
+    /// Focus the window under the mouse pointer without clicking.
+    pub focus_follows_mouse: bool,
+    /// How long the pointer rests on a window before it takes focus.
+    pub focus_delay_ms: u32,
+    /// Colour the frame of the window under the pointer (Windows 11).
+    pub hover_border: bool,
+    /// "" follows the wallpaper palette, or "#rrggbb".
+    pub border_color: String,
+    /// Win+1..9 switch virtual desktops (made on demand, like Linux workspaces).
+    pub desktop_keys: bool,
+    /// Hold Win and drag anywhere in a window to move it.
+    pub win_drag: bool,
+    /// Shortcuts. Modifiers: Ctrl, Alt, Shift, Win. Keys also include Left/Right/Up/Down.
+    pub focus_left: String,
+    pub focus_right: String,
+    pub focus_up: String,
+    pub focus_down: String,
+    pub swap_left: String,
+    pub swap_right: String,
+    pub swap_up: String,
+    pub swap_down: String,
+    pub grow_left: String,
+    pub grow_right: String,
+    pub grow_up: String,
+    pub grow_down: String,
+    pub toggle_float: String,
+    pub toggle_split: String,
+    pub toggle_tiling: String,
+    /// Maximize the focused window over the tiles, or put it back.
+    pub maximize: String,
+}
+
+impl Default for WindowsConfig {
+    fn default() -> Self {
+        let s = |v: &str| v.to_string();
+        Self {
+            tiling: true,
+            gaps_out: 10,
+            gaps_in: 8,
+            animation_ms: 260,
+            float_apps: Vec::new(),
+            focus_follows_mouse: true,
+            focus_delay_ms: 50,
+            hover_border: true,
+            border_color: String::new(),
+            desktop_keys: true,
+            win_drag: true,
+            focus_left: s("Win+Left"),
+            focus_right: s("Win+Right"),
+            focus_up: s("Win+Up"),
+            focus_down: s("Win+Down"),
+            swap_left: s("Win+Shift+Left"),
+            swap_right: s("Win+Shift+Right"),
+            swap_up: s("Win+Shift+Up"),
+            swap_down: s("Win+Shift+Down"),
+            grow_left: s("Win+Alt+Left"),
+            grow_right: s("Win+Alt+Right"),
+            grow_up: s("Win+Alt+Up"),
+            grow_down: s("Win+Alt+Down"),
+            toggle_float: s("Win+Shift+Space"),
+            toggle_split: s("Win+J"),
+            toggle_tiling: s("Win+Shift+T"),
+            maximize: s("Win+F"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

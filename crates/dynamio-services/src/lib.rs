@@ -80,7 +80,7 @@ impl Services {
             let _ = self.visualizer.send(visualizer::Cmd::Bands(self.bands));
         }
         let specs = hotkey_specs(cfg);
-        if specs.iter().map(|(_, s)| *s).collect::<Vec<_>>().join("|") != self.hotkey_spec {
+        if spec_key(&specs) != self.hotkey_spec {
             self.rebind_hotkeys(&specs);
         }
         self.wallpaper_cfg = cfg.wallpapers.clone();
@@ -161,46 +161,89 @@ impl Services {
         let _ = self.config.send(config_watch::Cmd::ForceReload);
     }
 
-    fn rebind_hotkeys(&mut self, specs: &[(HotkeyAction, &str)]) {
+    fn rebind_hotkeys(&mut self, specs: &[(i32, String)]) {
         self.hotkeys = None; // unregister old bindings first
-        self.hotkey_spec = specs.iter().map(|(_, s)| *s).collect::<Vec<_>>().join("|");
+        self.hotkey_spec = spec_key(specs);
         // Win+... shortcuts go through the keyboard hook: it sees keys before RegisterHotKey,
         // so they still work when another program has claimed the same combination.
         let mut bindings = Vec::new();
         let mut hooked = Vec::new();
-        for (action, spec) in specs {
+        for (id, spec) in specs {
             if spec.trim().is_empty() {
                 continue;
             }
             match spec.parse::<Hotkey>() {
-                Ok(hk) if hk.win => hooked.push((action.id(), hk)),
-                Ok(hk) => bindings.push((action.id(), hk)),
+                Ok(hk) if hk.win => hooked.push((*id, hk)),
+                Ok(hk) => bindings.push((*id, hk)),
                 Err(e) => log::warn!("{e}"),
             }
         }
         let sink = self.sink.clone();
-        dynamio_win::winkey::set_chords(hooked, move |id| {
-            if let Some(a) = HotkeyAction::from_id(id) {
-                sink(ServiceEvent::Hotkey(a));
-            }
-        });
+        dynamio_win::winkey::set_chords(hooked, move |id| dispatch(&sink, id));
         if bindings.is_empty() {
             return;
         }
         let sink = self.sink.clone();
-        self.hotkeys = Some(HotkeyThread::spawn(bindings, move |id| {
-            if let Some(a) = HotkeyAction::from_id(id) {
-                sink(ServiceEvent::Hotkey(a));
-            }
-        }));
+        self.hotkeys = Some(HotkeyThread::spawn(bindings, move |id| dispatch(&sink, id)));
     }
 }
 
-fn hotkey_specs(cfg: &Config) -> [(HotkeyAction, &str); 2] {
-    [
-        (HotkeyAction::ToggleDrawer, cfg.general.hotkey.as_str()),
-        (HotkeyAction::ToggleWallpapers, cfg.general.wallpaper_hotkey.as_str()),
-    ]
+/// Runs the action bound to hotkey `id` (called from the keyboard hook: keep it quick).
+fn dispatch(sink: &Sink, id: i32) {
+    use dynamio_core::tiling::Dir;
+    use dynamio_win::tiling::{command, Cmd};
+    if let Some(a) = HotkeyAction::from_id(id) {
+        sink(ServiceEvent::Hotkey(a));
+        return;
+    }
+    let dir = |i: i32| [Dir::Left, Dir::Right, Dir::Up, Dir::Down][(i % 4) as usize];
+    match id - WINDOW_IDS {
+        n @ 0..=3 => command(Cmd::Focus(dir(n))),
+        n @ 4..=7 => command(Cmd::Swap(dir(n))),
+        n @ 8..=11 => command(Cmd::Grow(dir(n))),
+        12 => command(Cmd::ToggleFloat),
+        13 => command(Cmd::ToggleSplit),
+        14 => {
+            let on = dynamio_win::tiling::toggle();
+            log::info!("tiling toggled {}", if on { "on" } else { "off" });
+        }
+        15 => command(Cmd::ToggleMaximize),
+        n @ 20..=28 => dynamio_win::desktops::go_to((n - 20) as usize),
+        _ => {}
+    }
+}
+
+/// Hotkey ids for the window shortcuts start here (below are [`HotkeyAction`]s).
+const WINDOW_IDS: i32 = 100;
+
+fn spec_key(specs: &[(i32, String)]) -> String {
+    specs.iter().map(|(i, s)| format!("{i}={s}")).collect::<Vec<_>>().join("|")
+}
+
+fn hotkey_specs(cfg: &Config) -> Vec<(i32, String)> {
+    let mut v = vec![
+        (HotkeyAction::ToggleDrawer.id(), cfg.general.hotkey.clone()),
+        (HotkeyAction::ToggleWallpapers.id(), cfg.general.wallpaper_hotkey.clone()),
+    ];
+    let w = &cfg.windows;
+    // Window shortcuts only while tiling is on, so Windows keeps Win+arrows otherwise;
+    // the on/off toggle itself is always there.
+    if w.tiling {
+        let keys = [
+            &w.focus_left, &w.focus_right, &w.focus_up, &w.focus_down,
+            &w.swap_left, &w.swap_right, &w.swap_up, &w.swap_down,
+            &w.grow_left, &w.grow_right, &w.grow_up, &w.grow_down,
+            &w.toggle_float, &w.toggle_split,
+        ];
+        v.extend(keys.iter().enumerate().map(|(i, k)| (WINDOW_IDS + i as i32, (*k).clone())));
+        v.push((WINDOW_IDS + 15, w.maximize.clone()));
+    }
+    v.push((WINDOW_IDS + 14, w.toggle_tiling.clone()));
+    // Win+1..9: virtual desktops, like Linux workspaces.
+    if w.desktop_keys {
+        v.extend((1..=9).map(|n| (WINDOW_IDS + 19 + n, format!("Win+{n}"))));
+    }
+    v
 }
 
 impl Services {

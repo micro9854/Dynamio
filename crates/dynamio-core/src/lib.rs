@@ -9,6 +9,7 @@ pub mod launcher;
 pub mod palette;
 pub mod spectrum;
 pub mod theme;
+pub mod tiling;
 
 pub use color::{Oklab, Oklch, Rgb};
 pub use config::Config;

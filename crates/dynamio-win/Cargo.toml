@@ -12,3 +12,6 @@ log.workspace = true
 raw-window-handle.workspace = true
 window-vibrancy.workspace = true
 windows.workspace = true
+
+[dev-dependencies]
+env_logger.workspace = true

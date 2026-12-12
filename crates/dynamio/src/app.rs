@@ -254,6 +254,9 @@ impl App {
             app.apply_theme();
             app.apply_bar_config();
             app.apply_dock_config();
+            app.apply_windows_config();
+            // Bar, dock and dashboard on every virtual desktop.
+            dynamio_win::pin::start();
             app.refresh_app_index();
             dynamio_win::autostart::refresh_path();
             app.init_transition();
@@ -279,6 +282,9 @@ impl App {
 
     fn quit(&self) {
         dynamio_win::genie::stop();
+        dynamio_win::tiling::stop();
+        dynamio_win::focus::stop();
+        dynamio_win::windrag::stop();
         let _ = self.bar.hide();
         let _ = self.drawer.hide();
         let _ = self.dock.hide();
@@ -1199,6 +1205,28 @@ impl App {
         self.update_edge_watch();
     }
 
+    /// Tiling and focus-follows-mouse.
+    fn apply_windows_config(&self) {
+        let w = &self.cfg.windows;
+        if w.tiling {
+            dynamio_win::tiling::start(dynamio_win::tiling::Settings {
+                gaps_out: w.gaps_out.min(200),
+                gaps_in: w.gaps_in.min(200),
+                animation_ms: w.animation_ms.min(2000),
+                float_apps: w.float_apps.clone(),
+                warp_cursor: w.focus_follows_mouse,
+            });
+        } else {
+            dynamio_win::tiling::stop();
+        }
+        dynamio_win::focus::start(w.focus_follows_mouse, w.focus_delay_ms.min(2000), w.hover_border);
+        if w.win_drag {
+            dynamio_win::windrag::start();
+        } else {
+            dynamio_win::windrag::stop();
+        }
+    }
+
     fn apply_dock_config(&mut self) {
         let d = &self.cfg.dock;
         if !d.enabled {
@@ -1293,6 +1321,9 @@ impl App {
         set_theme(&self.menu.global::<Theme>(), &self.theme, &self.cfg.appearance);
         set_theme(&self.transition.global::<Theme>(), &self.theme, &self.cfg.appearance);
         let t = &self.theme;
+        // The hover border wears the palette's accent unless the config names a colour.
+        let border = Rgb::from_hex(&self.cfg.windows.border_color).unwrap_or(t.primary);
+        dynamio_win::focus::set_border_color(border.r, border.g, border.b);
         self.swatches.set_vec(
             [t.primary, t.secondary, t.tertiary, t.primary_container, t.surface_container_high, t.on_surface]
                 .into_iter()
@@ -1314,6 +1345,7 @@ impl App {
         self.apply_theme();
         self.apply_bar_config();
         self.apply_dock_config();
+        self.apply_windows_config();
         self.restyle_windows();
         self.update_visualizer();
         self.apply_settings_ui();
@@ -1349,6 +1381,8 @@ impl App {
         d.set_s_visualizer(c.visualizer.enabled);
         d.set_s_winkey(c.general.win_key_opens_launcher);
         d.set_s_autostart(dynamio_win::autostart::is_enabled());
+        d.set_s_tiling(c.windows.tiling);
+        d.set_s_focus_follows(c.windows.focus_follows_mouse);
     }
 
     /// Writes one setting to config.toml (keeping comments) and reloads immediately.

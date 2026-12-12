@@ -2,7 +2,7 @@
 
 [general]
 # Opens the dashboard. Modifiers: Ctrl, Alt, Shift, Win.
-# Keys: A-Z, 0-9, F1-F24, Space, Enter, Tab, Esc, Backquote.
+# Keys: A-Z, 0-9, F1-F24, Space, Enter, Tab, Esc, Backquote, Left, Right, Up, Down.
 hotkey = "Win+Alt+Space"
 wallpaper_hotkey = "Win+Alt+W"   # opens the wallpaper picker ("" to disable)
 win_key_opens_launcher = true   # tap Win alone to open the launcher (Win+key shortcuts still work)
@@ -80,3 +80,35 @@ glyph = ""
 folders = []
 recursive = true
 max = 100
+
+[windows]
+# Tiling, Hyprland-style: each new window splits the focused one in two. Drag a window onto
+# another to swap them; drag an edge to resize the split. Maximized windows are left alone.
+tiling = true
+gaps_out = 10              # px between the screen edge and the windows
+gaps_in = 8                # px between two windows
+animation_ms = 260         # windows slide into place (0 = instant)
+float_apps = []            # exe names that never tile, e.g. ["Calculator*", "Spotify.exe"]
+focus_follows_mouse = true # the window under the pointer gets focus, no click needed
+focus_delay_ms = 50        # how long the pointer rests on a window first
+hover_border = true        # colour the frame of the window under the pointer (Windows 11)
+border_color = ""          # "" = the wallpaper palette's accent, or "#rrggbb"
+desktop_keys = true        # Win+1..9 go to that virtual desktop, made if it doesn't exist yet
+win_drag = true            # hold Win and drag anywhere in a window to move it
+# Shortcuts ("" disables one). These take over Windows' own Win+Arrow snapping.
+focus_left = "Win+Left"
+focus_right = "Win+Right"
+focus_up = "Win+Up"
+focus_down = "Win+Down"
+swap_left = "Win+Shift+Left"
+swap_right = "Win+Shift+Right"
+swap_up = "Win+Shift+Up"
+swap_down = "Win+Shift+Down"
+grow_left = "Win+Alt+Left"     # move the window's edge
+grow_right = "Win+Alt+Right"
+grow_up = "Win+Alt+Up"
+grow_down = "Win+Alt+Down"
+toggle_float = "Win+Shift+Space"  # take the focused window out of the tiles, or back in
+toggle_split = "Win+J"            # side by side <-> stacked
+toggle_tiling = "Win+Shift+T"     # turn tiling on/off
+maximize = "Win+F"                # fill the screen over the tiles, or put it back

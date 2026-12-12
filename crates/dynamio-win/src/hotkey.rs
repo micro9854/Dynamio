@@ -105,6 +105,10 @@ pub fn vk_code(key: &str) -> Option<u32> {
         "HOME" => 0x24,
         "END" => 0x23,
         "PAUSE" => 0x13,
+        "LEFT" => 0x25,
+        "UP" => 0x26,
+        "RIGHT" => 0x27,
+        "DOWN" => 0x28,
         _ => return None,
     })
 }

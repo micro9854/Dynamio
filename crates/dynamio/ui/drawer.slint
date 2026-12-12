@@ -558,6 +558,8 @@ component SettingsPage inherits Rectangle {
     in property <bool> visualizer;
     in property <bool> winkey;
     in property <bool> autostart;
+    in property <bool> tiling;
+    in property <bool> focus-follows;
     in property <[string]> modes;
     in-out property <int> mode-index;
     in property <string> mode-current;
@@ -570,7 +572,7 @@ component SettingsPage inherits Rectangle {
     callback display-revert();
 
     VerticalLayout {
-        spacing: 16px;
+        spacing: 14px;
 
         Reveal {
             shown: root.shown;
@@ -767,6 +769,31 @@ component SettingsPage inherits Rectangle {
                 }
             }
         }
+
+        Reveal {
+            shown: root.shown;
+            order: 3;
+            height: 66px;
+            VerticalLayout {
+                spacing: 8px;
+                Caption { text: "WINDOWS"; }
+                HorizontalLayout {
+                    spacing: 16px;
+                    ToggleRow {
+                        label: "Tile windows";
+                        hint: "Hyprland-style. Win + arrows move focus";
+                        on: root.tiling;
+                        toggled(v) => { root.setting("windows.tiling", v ? 1 : 0); }
+                    }
+                    ToggleRow {
+                        label: "Focus follows mouse";
+                        hint: "Point at a window to use it, no click";
+                        on: root.focus-follows;
+                        toggled(v) => { root.setting("windows.focus_follows_mouse", v ? 1 : 0); }
+                    }
+                }
+            }
+        }
         Rectangle { vertical-stretch: 1; }
     }
 }
@@ -837,6 +864,8 @@ export component DrawerWindow inherits Window {
     in property <bool> s-visualizer;
     in property <bool> s-winkey;
     in property <bool> s-autostart;
+    in property <bool> s-tiling;
+    in property <bool> s-focus-follows;
     in property <[string]> display-modes;
     in-out property <int> display-index;
     in property <string> display-current;
@@ -982,6 +1011,8 @@ export component DrawerWindow inherits Window {
                         visualizer: root.s-visualizer;
                         winkey: root.s-winkey;
                         autostart: root.s-autostart;
+                        tiling: root.s-tiling;
+                        focus-follows: root.s-focus-follows;
                         modes: root.display-modes;
                         mode-index <=> root.display-index;
                         mode-current: root.display-current;

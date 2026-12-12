@@ -20,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 /// Marks our own injected events so the hook ignores them.
-const MAGIC: usize = 0x4459_4E41; // "DYNA"
+pub const MAGIC: usize = 0x4459_4E41; // "DYNA"
 /// Unassigned virtual key; pressing it does nothing but breaks the "Win alone" gesture.
 const VK_DUMMY: u16 = 0xE8;
 
@@ -117,6 +117,19 @@ pub fn drop_raw_keyboard() {
         Ok(()) => log::debug!("raw keyboard input unregistered"),
         Err(e) => log::debug!("raw keyboard unregister: {e}"),
     }
+}
+
+/// Something other than a key was used with Win (a Win+drag): releasing Win must neither
+/// open the launcher nor Start.
+pub fn mark_chord() {
+    if WIN_DOWN.load(Ordering::Relaxed) && !CHORD.swap(true, Ordering::Relaxed) {
+        send_dummy();
+    }
+}
+
+/// True while a Win key is physically held (as the keyboard hook saw it).
+pub fn win_held() -> bool {
+    WIN_DOWN.load(Ordering::Relaxed)
 }
 
 pub fn set_enabled(on: bool) {
