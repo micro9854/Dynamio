@@ -58,12 +58,14 @@ export component MenuWindow inherits Window {
             width: root.width - 8px;
             height: root.height - 8px;
             opacity: root.open ? 1 : 0;
+            transform-scale: root.open ? 1 : 0.94;
             border-radius: 18px;
             background: Theme.surface.with-alpha(min(1, Theme.surface-opacity + 0.15));
             border-width: 1px;
             border-color: Theme.outline-variant.with-alpha(0.6);
             animate lift { duration: 420ms; easing: cubic-bezier(0.34, 1.5, 0.64, 1); }
             animate opacity { duration: 180ms; }
+            animate transform-scale { duration: 380ms; easing: cubic-bezier(0.34, 1.45, 0.64, 1); }
 
             // Header: app icon + name.
             HorizontalLayout {
@@ -109,8 +111,12 @@ export component MenuWindow inherits Window {
                 height: root.row-h;
                 border-radius: 12px;
                 background: self.hot ? (it.danger ? Theme.error.with-alpha(0.16) : Theme.secondary-container) : transparent;
-                animate background { duration: Motion.fast; }
+                opacity: root.open ? 1 : 0;
+                transform-scale: ta.pressed ? 0.96 : 1;
+                animate background { duration: Motion.hover; }
                 animate drop { duration: 380ms; delay: root.open ? i * 30ms + 40ms : 0ms; easing: cubic-bezier(0.34, 1.5, 0.64, 1); }
+                animate opacity { duration: 220ms; delay: root.open ? i * 30ms + 40ms : 0ms; }
+                animate transform-scale { duration: ta.pressed ? Motion.press : Motion.release; easing: cubic-bezier(0.34, 1.8, 0.64, 1); }
 
                 HorizontalLayout {
                     padding-left: 12px;
@@ -120,6 +126,7 @@ export component MenuWindow inherits Window {
                         width: 16px;
                         text: it.glyph;
                         font-size: 14px;
+                        fade: Motion.hover;
                         color: it.danger ? Theme.error
                                          : (row.hot ? Theme.on-surface : Theme.on-surface-variant);
                     }

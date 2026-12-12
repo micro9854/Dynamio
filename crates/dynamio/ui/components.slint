@@ -4,6 +4,11 @@ import { Theme, Motion } from "theme.slint";
 //   pop      cubic-bezier(0.34, 1.45, 0.64, 1)   overshoot, for things that appear/grow
 //   spring   cubic-bezier(0.34, 1.2, 0.64, 1)    gentle overshoot, for sliding indicators
 //   emph     cubic-bezier(0.22, 1, 0.36, 1)      fast-out, soft landing, for page slides
+//   bounce   cubic-bezier(0.34, 1.8, 0.64, 1)    springy release after a press
+//
+// Every pressable thing squishes to Motion.squish while held and springs back on release:
+//   transform-scale: ta.pressed ? Motion.squish : 1;
+//   animate transform-scale { duration: ta.pressed ? Motion.press : Motion.release; easing: cubic-bezier(0.34, 1.8, 0.64, 1); }
 
 // A Segoe Fluent Icons glyph.
 export component Glyph inherits Text {
@@ -12,7 +17,74 @@ export component Glyph inherits Text {
     vertical-alignment: center;
     horizontal-alignment: center;
     color: Theme.primary;
-    animate color { duration: Motion.colour; }
+    in property <duration> fade: Motion.colour;
+    animate color { duration: root.fade; }
+}
+
+// Content that drops in fresh whenever `key` changes (a new track, the next minute...).
+// Give it a height: the content fills it.
+export component Swap inherits Rectangle {
+    in property <string> key;
+    in property <length> distance: 8px;
+    in property <LayoutAlignment> alignment: stretch;
+    in property <length> spacing: 0px;
+    // 0 = settled, 1 = just swapped. Jumps to 1 on a change, then eases home.
+    property <float> k: 0;
+    property <bool> snap: false;
+    animate k { duration: root.snap ? 0ms : 460ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    changed key => {
+        root.snap = true;
+        root.k = 1;
+        settle.running = true;
+    }
+    settle := Timer {
+        interval: 16ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.snap = false;
+            root.k = 0;
+        }
+    }
+    VerticalLayout {
+        y: -root.k * root.distance;
+        width: root.width;
+        height: root.height;
+        opacity: 1 - root.k * 0.9;
+        alignment: root.alignment;
+        spacing: root.spacing;
+        @children
+    }
+}
+
+// Rounded text button: filled (primary) or tonal, with hover and press feedback.
+export component PillButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: true;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 36px;
+    min-width: label-text.preferred-width + 32px;
+    border-radius: self.height / 2;
+    background: !root.enabled ? Theme.surface-container-high
+        : root.primary ? (ta.has-hover ? Theme.primary.brighter(0.15) : Theme.primary)
+        : (ta.has-hover ? Theme.surface.with-alpha(0.75) : Theme.surface.with-alpha(0.5));
+    transform-scale: ta.pressed ? Motion.squish : 1;
+    animate background { duration: Motion.hover; }
+    animate transform-scale { duration: ta.pressed ? Motion.press : Motion.release; easing: cubic-bezier(0.34, 1.8, 0.64, 1); }
+    label-text := Text {
+        text: root.label;
+        font-size: 13px;
+        font-weight: root.primary ? 700 : 600;
+        color: !root.enabled ? Theme.on-surface-variant : root.primary ? Theme.on-primary : Theme.on-surface;
+        animate color { duration: Motion.hover; }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
 }
 
 // Wraps content and slides/fades it in when `shown` turns true, delayed by `order`
@@ -44,7 +116,9 @@ export component StatPill inherits Rectangle {
     height: 30px;
     border-radius: self.height / 2;
     background: ta.has-hover ? Theme.secondary-container : Theme.surface-container-high;
-    animate background { duration: Motion.fast; }
+    transform-scale: ta.pressed ? 0.95 : 1;
+    animate background { duration: Motion.hover; }
+    animate transform-scale { duration: ta.pressed ? Motion.press : Motion.release; easing: cubic-bezier(0.34, 1.8, 0.64, 1); }
 
     HorizontalLayout {
         padding-left: 10px;
@@ -92,14 +166,18 @@ export component IconButton inherits Rectangle {
     width: root.size;
     height: root.size;
     border-radius: self.height / 2;
-    background: root.active ? Theme.primary : (ta.has-hover ? Theme.surface-container-high : transparent);
-    animate background { duration: Motion.fast; }
+    background: root.active ? Theme.primary
+        : ta.pressed ? Theme.secondary-container
+        : (ta.has-hover ? Theme.surface-container-high : transparent);
+    transform-scale: ta.pressed ? 0.86 : 1;
+    animate background { duration: Motion.hover; }
+    animate transform-scale { duration: ta.pressed ? Motion.press : Motion.release; easing: cubic-bezier(0.34, 1.8, 0.64, 1); }
 
     Glyph {
         text: root.glyph;
-        font-size: ta.pressed ? root.glyph-size * 0.85 : root.glyph-size;
+        font-size: root.glyph-size;
+        fade: Motion.hover;
         color: root.active ? Theme.on-primary : Theme.on-surface;
-        animate font-size { duration: 140ms; easing: cubic-bezier(0.34, 1.45, 0.64, 1); }
     }
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -133,6 +211,17 @@ export component Slider inherits Rectangle {
         animate height { duration: Motion.fast; }
     }
     Rectangle {
+        property <length> d: ta.pressed ? 34px : (ta.has-hover ? 28px : 14px);
+        width: self.d;
+        height: self.d;
+        border-radius: self.d / 2;
+        x: knob.x + knob.width / 2 - self.d / 2;
+        y: (parent.height - self.height) / 2;
+        background: Theme.primary.with-alpha(ta.pressed ? 0.22 : (ta.has-hover ? 0.14 : 0));
+        animate d { duration: 320ms; easing: cubic-bezier(0.34, 1.45, 0.64, 1); }
+        animate background { duration: Motion.hover; }
+    }
+    knob := Rectangle {
         width: ta.pressed ? 20px : (ta.has-hover ? 16px : 14px);
         height: self.width;
         border-radius: self.width / 2;
@@ -266,13 +355,18 @@ export component Segmented inherits Rectangle {
         y: 5px;
         width: root.seg-w;
         height: root.height - 10px;
+        border-radius: self.height / 2;
+        background: i != root.current && sta.has-hover ? Theme.surface-container-high : transparent;
+        transform-scale: sta.pressed ? 0.94 : 1;
+        animate background { duration: Motion.hover; }
+        animate transform-scale { duration: sta.pressed ? Motion.press : Motion.release; easing: cubic-bezier(0.34, 1.8, 0.64, 1); }
         HorizontalLayout {
             alignment: center;
             spacing: 8px;
             Glyph {
                 text: it.glyph;
+                fade: 220ms;
                 color: i == root.current ? Theme.on-primary : Theme.on-surface-variant;
-                animate color { duration: 220ms; }
             }
             Text {
                 text: it.label;
@@ -283,7 +377,7 @@ export component Segmented inherits Rectangle {
                 animate color { duration: 220ms; }
             }
         }
-        TouchArea {
+        sta := TouchArea {
             mouse-cursor: pointer;
             clicked => { root.picked(i); }
         }
@@ -298,7 +392,9 @@ export component Tile inherits Rectangle {
 
     border-radius: 18px;
     background: ta.pressed ? Theme.primary-container : (ta.has-hover ? Theme.surface-container-high : Theme.surface-container);
-    animate background { duration: Motion.fast; }
+    transform-scale: ta.pressed ? 0.95 : 1;
+    animate background { duration: Motion.hover; }
+    animate transform-scale { duration: ta.pressed ? Motion.press : Motion.release; easing: cubic-bezier(0.34, 1.8, 0.64, 1); }
     HorizontalLayout {
         padding-left: 16px;
         spacing: 12px;
@@ -308,9 +404,12 @@ export component Tile inherits Rectangle {
             y: (parent.height - self.height) / 2;
             border-radius: ta.has-hover ? 11px : 17px;
             background: ta.has-hover ? Theme.primary : Theme.secondary-container;
+            transform-rotation: ta.has-hover ? -8deg : 0deg;
             animate border-radius, background { duration: 260ms; easing: cubic-bezier(0.34, 1.45, 0.64, 1); }
+            animate transform-rotation { duration: 420ms; easing: cubic-bezier(0.34, 1.8, 0.64, 1); }
             Glyph {
                 text: root.glyph;
+                fade: Motion.hover;
                 color: ta.has-hover ? Theme.on-primary : Theme.primary;
             }
         }
@@ -339,7 +438,9 @@ export component Node inherits Rectangle {
     background: Theme.surface-container.with-alpha(0.92);
     border-width: 1px;
     border-color: ta.has-hover ? Theme.primary : Theme.outline-variant;
+    transform-scale: ta.has-hover ? 1.05 : 1;
     animate border-color { duration: 200ms; }
+    animate transform-scale { duration: 420ms; easing: cubic-bezier(0.34, 1.6, 0.64, 1); }
     HorizontalLayout {
         padding-left: 10px;
         padding-right: 12px;
@@ -376,7 +477,9 @@ export component ToggleRow inherits Rectangle {
     height: 44px;
     border-radius: 14px;
     background: ta.has-hover ? Theme.surface-container-high : Theme.surface-container;
-    animate background { duration: Motion.fast; }
+    transform-scale: ta.pressed ? 0.985 : 1;
+    animate background { duration: Motion.hover; }
+    animate transform-scale { duration: ta.pressed ? Motion.press : Motion.release; easing: cubic-bezier(0.34, 1.8, 0.64, 1); }
 
     HorizontalLayout {
         padding-left: 14px;
@@ -398,12 +501,13 @@ export component ToggleRow inherits Rectangle {
                 border-width: root.on ? 0px : 2px;
                 border-color: Theme.outline;
                 animate background { duration: 220ms; }
+                animate border-width { duration: 220ms; }
                 Rectangle {
                     property <length> d: root.on ? 16px : (ta.pressed ? 16px : 12px);
-                    width: self.d;
+                    width: ta.pressed ? 22px : self.d;
                     height: self.d;
                     border-radius: self.d / 2;
-                    x: root.on ? parent.width - self.d - 4px : 6px;
+                    x: root.on ? parent.width - self.width - 4px : (ta.pressed ? 4px : 6px);
                     y: (parent.height - self.height) / 2;
                     background: root.on ? Theme.on-primary : Theme.outline;
                     animate x { duration: 420ms; easing: cubic-bezier(0.34, 1.45, 0.64, 1); }

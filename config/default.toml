@@ -95,7 +95,7 @@ focus_delay_ms = 50        # how long the pointer rests on a window first
 hover_border = true        # colour the frame of the window under the pointer (Windows 11)
 border_color = ""          # "" = the wallpaper palette's accent, or "#rrggbb"
 desktop_keys = true        # Win+1..9 go to that virtual desktop, made if it doesn't exist yet
-desktop_slide = true       # switching desktops slides the windows out and the next ones in (Hyprland-style)
+desktop_slide = true       # the next desktop's windows glide in from the side with a little bounce
 win_drag = true            # hold Win and drag anywhere in a window to move it
 # Shortcuts ("" disables one). These take over Windows' own Win+Arrow snapping.
 focus_left = "Win+Left"

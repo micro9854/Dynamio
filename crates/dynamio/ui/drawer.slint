@@ -1,5 +1,5 @@
 import { Theme, Motion } from "theme.slint";
-import { Glyph, StatPill, Slider, IconButton, Reveal, Spectrum, RadialGauge, Segmented, Tile, Node, ToggleRow, Caption } from "components.slint";
+import { Glyph, StatPill, Slider, IconButton, Reveal, Spectrum, RadialGauge, Segmented, Tile, Node, ToggleRow, Caption, Swap, PillButton } from "components.slint";
 
 export struct AppEntry {
     name: string,
@@ -36,9 +36,9 @@ component LauncherPage inherits Rectangle {
             Rectangle {
                 border-radius: self.height / 2;
                 background: Theme.surface-container-high;
-                border-width: input.has-focus ? 2px : 0px;
-                border-color: Theme.primary;
-                animate border-width { duration: Motion.fast; }
+                border-width: 2px;
+                border-color: input.has-focus ? Theme.primary : Theme.primary.with-alpha(0);
+                animate border-color { duration: 220ms; }
                 HorizontalLayout {
                     padding-left: 18px;
                     padding-right: 18px;
@@ -102,8 +102,14 @@ component LauncherPage inherits Rectangle {
                 }
                 for entry[i] in root.apps: row := Rectangle {
                     property <bool> sel: i == root.selected;
-                    y: i * (root.row-h + root.row-gap);
+                    property <float> born: 0;
+                    init => { self.born = 1; }
+                    animate born { duration: 300ms; delay: min(i, 8) * 18ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                    y: i * (root.row-h + root.row-gap) + (1 - self.born) * 10px;
+                    opacity: self.born;
                     height: root.row-h;
+                    transform-scale: ta.pressed ? 0.98 : 1;
+                    animate transform-scale { duration: ta.pressed ? Motion.press : Motion.release; easing: cubic-bezier(0.34, 1.8, 0.64, 1); }
                     border-radius: 16px;
                     background: !self.sel && ta.has-hover ? Theme.surface-container-high : transparent;
                     animate background { duration: Motion.fast; }
@@ -118,10 +124,13 @@ component LauncherPage inherits Rectangle {
                             y: (parent.height - self.height) / 2;
                             border-radius: row.sel ? 11px : 17px;
                             background: row.sel ? Theme.primary : Theme.surface-container-high;
+                            transform-rotation: row.sel ? -6deg : 0deg;
                             animate border-radius, background { duration: 300ms; }
+                            animate transform-rotation { duration: 420ms; easing: cubic-bezier(0.34, 1.8, 0.64, 1); }
                             Glyph {
                                 font-size: 15px;
                                 text: entry.glyph;
+                                fade: 220ms;
                                 color: row.sel ? Theme.on-primary : Theme.primary;
                             }
                         }
@@ -149,6 +158,11 @@ component LauncherPage inherits Rectangle {
                     }
                 }
                 if root.apps.length == 0: VerticalLayout {
+                    property <float> born: 0;
+                    init => { self.born = 1; }
+                    animate born { duration: 420ms; easing: cubic-bezier(0.34, 1.3, 0.64, 1); }
+                    opacity: self.born;
+                    y: (1 - self.born) * 12px;
                     alignment: center;
                     spacing: 6px;
                     Glyph { text: "\u{E721}"; font-size: 28px; color: Theme.outline; }
@@ -254,8 +268,19 @@ component MediaPage inherits Rectangle {
         Tether { x1: root.orbit-w - 69px; y1: root.height - 86px; x2: root.cx; y2: root.cy; }
 
         // Album art disc (spins while playing).
-        Rectangle {
+        disc := Rectangle {
             property <length> r: root.art-r + root.pulse * 6px;
+            // A new track: the disc dips and springs back.
+            property <bool> dip: false;
+            property <string> track: root.title;
+            changed track => { self.dip = true; dip-timer.running = true; }
+            dip-timer := Timer {
+                interval: 140ms;
+                running: false;
+                triggered => { self.running = false; disc.dip = false; }
+            }
+            transform-scale: self.dip ? 0.86 : 1;
+            animate transform-scale { duration: self.dip ? 140ms : 620ms; easing: cubic-bezier(0.34, 1.6, 0.64, 1); }
             x: root.cx - self.r;
             y: root.cy - self.r;
             width: self.r * 2;
@@ -318,7 +343,9 @@ component MediaPage inherits Rectangle {
             shown: root.shown;
             order: 1;
             height: 96px;
-            VerticalLayout {
+            Swap {
+                key: root.title;
+                distance: 12px;
                 alignment: end;
                 spacing: 4px;
                 Text {
@@ -383,14 +410,22 @@ component MediaPage inherits Rectangle {
                     height: 64px;
                     border-radius: root.playing ? 22px : 32px;
                     background: pa.has-hover ? Theme.primary : Theme.primary.with-alpha(0.9);
-                    drop-shadow-blur: 18px;
-                    drop-shadow-color: Theme.primary.with-alpha(0.4);
+                    drop-shadow-blur: pa.has-hover ? 26px : 18px;
+                    drop-shadow-color: Theme.primary.with-alpha(pa.has-hover ? 0.55 : 0.4);
+                    transform-scale: pa.pressed ? 0.88 : (pa.has-hover ? 1.06 : 1);
+                    transform-rotation: root.playing ? 0deg : -90deg;
                     animate border-radius { duration: 420ms; easing: cubic-bezier(0.34, 1.45, 0.64, 1); }
+                    animate background { duration: Motion.hover; }
+                    animate drop-shadow-blur, drop-shadow-color { duration: 260ms; }
+                    animate transform-scale { duration: pa.pressed ? Motion.press : Motion.release; easing: cubic-bezier(0.34, 1.8, 0.64, 1); }
+                    animate transform-rotation { duration: 520ms; easing: cubic-bezier(0.34, 1.45, 0.64, 1); }
                     Glyph {
                         text: root.playing ? "\u{E769}" : "\u{E768}";
-                        font-size: pa.pressed ? 18px : 22px;
+                        font-size: 22px;
                         color: Theme.on-primary;
-                        animate font-size { duration: 160ms; easing: cubic-bezier(0.34, 1.45, 0.64, 1); }
+                        // Cancels the button's turn, so only its shape twists.
+                        transform-rotation: root.playing ? 0deg : 90deg;
+                        animate transform-rotation { duration: 520ms; easing: cubic-bezier(0.34, 1.45, 0.64, 1); }
                     }
                     pa := TouchArea {
                         mouse-cursor: pointer;
@@ -445,7 +480,13 @@ component SystemPage inherits Rectangle {
                     alignment: center;
                     spacing: 0px;
                     Text { text: root.greeting; font-size: 12px; color: Theme.primary; font-weight: 700; }
-                    Text { text: root.clock; font-size: 38px; font-weight: 800; color: Theme.on-surface; }
+                    Swap {
+                        key: root.clock;
+                        height: big-clock.preferred-height;
+                        min-width: big-clock.preferred-width;
+                        distance: 10px;
+                        big-clock := Text { text: root.clock; font-size: 38px; font-weight: 800; color: Theme.on-surface; }
+                    }
                     Text { text: root.date; font-size: 12px; color: Theme.on-surface-variant; }
                 }
                 Rectangle { horizontal-stretch: 1; }
@@ -460,6 +501,8 @@ component SystemPage inherits Rectangle {
                             width: sa.has-hover ? 34px : 26px;
                             height: 26px;
                             border-radius: 13px;
+                            y: sa.has-hover ? -3px : 0px;
+                            animate y { duration: 300ms; easing: cubic-bezier(0.34, 1.6, 0.64, 1); }
                             background: c;
                             border-width: 2px;
                             border-color: Theme.surface;
@@ -680,7 +723,11 @@ component SettingsPage inherits Rectangle {
 
                     // Browse modes.
                     HorizontalLayout {
-                        visible: !root.mode-pending;
+                        visible: self.opacity > 0.01;
+                        opacity: root.mode-pending ? 0 : 1;
+                        y: root.mode-pending ? -10px : 0px;
+                        animate opacity { duration: 220ms; }
+                        animate y { duration: 420ms; easing: cubic-bezier(0.34, 1.3, 0.64, 1); }
                         padding-left: 8px;
                         padding-right: 8px;
                         spacing: 8px;
@@ -689,8 +736,10 @@ component SettingsPage inherits Rectangle {
                             glyph: "\u{E76B}";
                             clicked => { root.mode-index = Math.mod(root.mode-index - 1 + root.modes.length, max(1, root.modes.length)); }
                         }
-                        VerticalLayout {
+                        Swap {
                             horizontal-stretch: 1;
+                            key: root.mode-index;
+                            distance: 6px;
                             alignment: center;
                             Text {
                                 text: root.modes.length > 0 ? root.modes[root.mode-index] : "No modes";
@@ -711,31 +760,22 @@ component SettingsPage inherits Rectangle {
                             glyph: "\u{E76C}";
                             clicked => { root.mode-index = Math.mod(root.mode-index + 1, max(1, root.modes.length)); }
                         }
-                        Rectangle {
-                            property <bool> same: root.modes.length == 0 || root.modes[root.mode-index] == root.mode-current;
+                        PillButton {
                             width: 92px;
-                            height: 36px;
                             y: (parent.height - self.height) / 2;
-                            border-radius: 18px;
-                            background: self.same ? Theme.surface-container-high : (aa.has-hover ? Theme.primary.brighter(0.15) : Theme.primary);
-                            animate background { duration: 200ms; }
-                            Text {
-                                text: "Apply";
-                                font-size: 13px;
-                                font-weight: 700;
-                                color: parent.same ? Theme.on-surface-variant : Theme.on-primary;
-                            }
-                            aa := TouchArea {
-                                enabled: !parent.same;
-                                mouse-cursor: pointer;
-                                clicked => { root.display-apply(root.mode-index); }
-                            }
+                            label: "Apply";
+                            enabled: root.modes.length > 0 && root.modes[root.mode-index] != root.mode-current;
+                            clicked => { root.display-apply(root.mode-index); }
                         }
                     }
 
                     // Keep / revert after a change.
                     HorizontalLayout {
-                        visible: root.mode-pending;
+                        visible: self.opacity > 0.01;
+                        opacity: root.mode-pending ? 1 : 0;
+                        y: root.mode-pending ? 0px : 10px;
+                        animate opacity { duration: 220ms; }
+                        animate y { duration: 420ms; easing: cubic-bezier(0.34, 1.3, 0.64, 1); }
                         padding-left: 18px;
                         padding-right: 10px;
                         spacing: 8px;
@@ -747,23 +787,18 @@ component SettingsPage inherits Rectangle {
                             font-weight: 600;
                             color: Theme.on-primary-container;
                         }
-                        Rectangle {
+                        PillButton {
                             width: 80px;
-                            height: 36px;
                             y: (parent.height - self.height) / 2;
-                            border-radius: 18px;
-                            background: Theme.primary;
-                            Text { text: "Keep"; font-size: 13px; font-weight: 700; color: Theme.on-primary; }
-                            TouchArea { mouse-cursor: pointer; clicked => { root.display-keep(); } }
+                            label: "Keep";
+                            clicked => { root.display-keep(); }
                         }
-                        Rectangle {
+                        PillButton {
                             width: 80px;
-                            height: 36px;
                             y: (parent.height - self.height) / 2;
-                            border-radius: 18px;
-                            background: Theme.surface.with-alpha(0.5);
-                            Text { text: "Revert"; font-size: 13px; font-weight: 600; color: Theme.on-surface; }
-                            TouchArea { mouse-cursor: pointer; clicked => { root.display-revert(); } }
+                            label: "Revert";
+                            primary: false;
+                            clicked => { root.display-revert(); }
                         }
                     }
                 }
@@ -1026,6 +1061,10 @@ export component DrawerWindow inherits Window {
                 }
 
                 if root.status != "": Text {
+                    property <float> born: 0;
+                    init => { self.born = 1; }
+                    animate born { duration: 320ms; }
+                    opacity: self.born;
                     text: root.status;
                     color: Theme.error;
                     font-size: 11px;
@@ -1054,10 +1093,13 @@ export component DrawerWindow inherits Window {
                             height: 46px;
                             border-radius: pw.has-hover ? 14px : 23px;
                             background: pw.has-hover ? Theme.error : Theme.surface-container;
+                            transform-scale: pw.pressed ? 0.86 : 1;
                             animate border-radius, background { duration: 300ms; easing: cubic-bezier(0.34, 1.45, 0.64, 1); }
+                            animate transform-scale { duration: pw.pressed ? Motion.press : Motion.release; easing: cubic-bezier(0.34, 1.8, 0.64, 1); }
                             Glyph {
                                 text: "\u{E7E8}";
                                 font-size: 16px;
+                                fade: Motion.hover;
                                 color: pw.has-hover ? Theme.surface : Theme.error;
                             }
                             pw := TouchArea {

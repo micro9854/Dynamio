@@ -47,9 +47,10 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for design, crate layout and mi
   during drags, menus and Alt+Tab). The window under the pointer gets a border in the
   wallpaper palette's accent colour (Windows 11).
 * **Every desktop**: the bar, dock and one wallpaper follow you across virtual desktops.
-* **Sliding desktops**: switching desktops (Win + 1 … 9 or the bar) slides the windows out
-  and the next desktop's in from the side, Hyprland-style, while the bar and wallpaper stay
-  put. Set `desktop_slide = false` under `[windows]` for Windows' own switch.
+* **Bouncy desktops**: switching desktops (Win + 1 … 9 or the bar) glides the next desktop's
+  windows in from the side you're heading toward, with a little bounce as they land. Windows
+  never leave their spots, and the bar and wallpaper stay put. Set `desktop_slide = false`
+  under `[windows]` for Windows' own switch.
 * **Win key** opens the launcher (Win+key shortcuts still work). Turn it off in Settings.
 * **Settings page**: bar style, auto-hide, Windows taskbar (visible / auto-hide / hidden),
   dock, theme, visualizer, Win key, tiling, focus follows mouse, and display resolution with a 15 s "keep or revert".

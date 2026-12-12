@@ -1341,9 +1341,22 @@ impl App {
             if let Ok(h) = win::hwnd_of(&self.dock.window().window_handle()) {
                 appbar::release(h);
             }
-            let _ = self.dock.hide();
             dynamio_win::genie::stop();
+            // Slide it down out of view, then hide the window (unless it was turned back on).
+            self.dock.set_away(true);
+            Timer::single_shot(Duration::from_millis(550), || {
+                with_app(|a| {
+                    if !a.cfg.dock.enabled {
+                        let _ = a.dock.hide();
+                    }
+                })
+            });
             return;
+        }
+        // Turned (back) on: start below the screen so it slides up into place.
+        let was_hidden = !self.dock.window().is_visible();
+        if was_hidden {
+            self.dock.set_away(true);
         }
         self.dock.set_icon_size(d.icon_size.clamp(16, 128) as f32);
         if d.minimize_animation {
@@ -1358,6 +1371,10 @@ impl App {
         if let Err(e) = self.dock.show() {
             log::error!("show dock: {e}");
             return;
+        }
+        if was_hidden {
+            // One frame below the screen, then the usual rule (auto-hide, fullscreen) decides.
+            Timer::single_shot(Duration::from_millis(16), || with_app(|a| a.sync_away()));
         }
         if self.dock_styled {
             self.reserve_dock();

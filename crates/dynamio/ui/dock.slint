@@ -96,10 +96,15 @@ export component DockWindow inherits Window {
                     background: root.launcher-open || lt.has-hover ? Theme.primary : Theme.primary-container;
                     animate border-radius, background { duration: 320ms; easing: cubic-bezier(0.34, 1.45, 0.64, 1); }
                     animate width { duration: 140ms; }
-                    Glyph {
-                        text: "\u{E790}";
-                        font-size: parent.width * 0.38;
-                        color: root.launcher-open || lt.has-hover ? Theme.on-primary : Theme.on-primary-container;
+                    Rectangle {
+                        transform-rotation: root.launcher-open ? 180deg : (lt.has-hover ? 30deg : 0deg);
+                        animate transform-rotation { duration: 620ms; easing: cubic-bezier(0.34, 1.45, 0.64, 1); }
+                        Glyph {
+                            text: "\u{E790}";
+                            font-size: parent.width * 0.38;
+                            fade: Motion.hover;
+                            color: root.launcher-open || lt.has-hover ? Theme.on-primary : Theme.on-primary-container;
+                        }
                     }
                 }
                 lt := TouchArea {
@@ -131,6 +136,13 @@ export component DockWindow inherits Window {
                 init => { self.born = 1; }
                 animate born { duration: 360ms; easing: cubic-bezier(0.2, 0.9, 0.3, 1.1); }
                 property <bool> held: i == root.drag-index;
+                // A click makes the icon hop, like an app bouncing as it opens.
+                property <bool> hop: false;
+                hop-timer := Timer {
+                    interval: 170ms;
+                    running: false;
+                    triggered => { self.running = false; slot.hop = false; }
+                }
                 // Follow the pointer while held; neighbours slide aside to make room.
                 property <length> shift: !root.dragging ? 0px
                     : self.held ? root.drag-dx
@@ -147,14 +159,14 @@ export component DockWindow inherits Window {
                     width: parent.width - (ta.pressed && !slot.held ? 6px : 0px) + (slot.held ? 6px : 0px);
                     height: self.width;
                     x: (parent.width - self.width) / 2 + slot.shift;
-                    y: parent.height - self.height - 9px - (slot.held ? 8px : 0px);
-                    animate y { duration: 200ms; easing: ease-out; }
+                    y: parent.height - self.height - 9px - (slot.held ? 8px : 0px) - (slot.hop ? 14px : 0px);
+                    animate y { duration: slot.hop ? 170ms : 460ms; easing: cubic-bezier(0.34, 1.6, 0.64, 1); }
                     animate width { duration: 140ms; }
                     // Hover plate behind the icon.
                     Rectangle {
                         border-radius: self.width * 0.28;
                         background: ta.has-hover ? Theme.surface-container-high : transparent;
-                        animate background { duration: Motion.fast; }
+                        animate background { duration: Motion.hover; }
                     }
                     Image {
                         width: parent.width * 0.82;
@@ -192,7 +204,13 @@ export component DockWindow inherits Window {
                         if (self.has-hover) { root.hovered = i; } else if (root.hovered == i) { root.hovered = -2; }
                     }
                     clicked => {
-                        if (root.just-dragged) { root.just-dragged = false; } else { root.clicked(i); }
+                        if (root.just-dragged) {
+                            root.just-dragged = false;
+                        } else {
+                            slot.hop = true;
+                            hop-timer.running = true;
+                            root.clicked(i);
+                        }
                     }
                     moved => {
                         if (self.pressed && (slot.held || abs(self.mouse-x - self.pressed-x) > 8px)) {

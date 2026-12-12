@@ -44,7 +44,7 @@ pub struct WindowsConfig {
     pub border_color: String,
     /// Win+1..9 switch virtual desktops (made on demand, like Linux workspaces).
     pub desktop_keys: bool,
-    /// Switching desktops slides the windows out and the next desktop's in, Hyprland-style.
+    /// Switching desktops glides the next desktop's windows in from the side, with a bounce.
     pub desktop_slide: bool,
     /// Hold Win and drag anywhere in a window to move it.
     pub win_drag: bool,

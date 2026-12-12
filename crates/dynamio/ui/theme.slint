@@ -29,4 +29,11 @@ export global Motion {
     out property <duration> fast: 160ms;
     out property <duration> normal: 320ms;
     out property <duration> colour: 600ms;
+    // Hover tints and icon colours: quick enough to follow the pointer.
+    out property <duration> hover: 140ms;
+    // Press squish (down) and its springy release.
+    out property <duration> press: 90ms;
+    out property <duration> release: 380ms;
+    // How far things shrink while held.
+    out property <float> squish: 0.92;
 }
