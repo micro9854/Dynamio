@@ -52,6 +52,8 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for design, crate layout and mi
   never leave their spots, and the bar and wallpaper stay put. Set `desktop_slide = false`
   under `[windows]` for Windows' own switch.
 * **Win key** opens the launcher (Win+key shortcuts still work). Turn it off in Settings.
+* **Lock and sign out** from the dashboard's System page or the launcher. Sign out asks for a
+  second click within 4 s first, since it closes your apps.
 * **Settings page**: bar style, auto-hide, Windows taskbar (visible / auto-hide / hidden),
   dock, theme, visualizer, Win key, tiling, focus follows mouse, and display resolution with a 15 s "keep or revert".
   Changes are written to `config.toml` with your comments kept.

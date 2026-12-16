@@ -8,6 +8,7 @@ pub enum Builtin {
     OpenConfig,
     RefreshPalette,
     Lock,
+    SignOut,
     Settings,
     Wallpapers,
     Quit,
@@ -51,6 +52,7 @@ pub fn build_entries(cfg: &Config, apps: &[dynamio_win::shell::StartMenuEntry]) 
     for b in [
         builtin("Wallpapers", "Pick a wallpaper", "\u{E91B}", Builtin::Wallpapers),
         builtin("Lock", "Lock this PC", "\u{E72E}", Builtin::Lock),
+        builtin("Sign out", "Sign out of Windows (closes your apps)", "\u{E748}", Builtin::SignOut),
         builtin("Windows Settings", "ms-settings:", "\u{E713}", Builtin::Settings),
         builtin("Reload Dynamio config", "Re-read config.toml", "\u{E72C}", Builtin::ReloadConfig),
         builtin("Edit Dynamio config", "Open config.toml", "\u{E70F}", Builtin::OpenConfig),

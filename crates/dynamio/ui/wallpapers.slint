@@ -90,8 +90,8 @@ export component WallpaperWindow inherits Window {
             if (e.text == Key.Escape) { root.close-requested(); return accept; }
             if (e.text == Key.LeftArrow) { root.select(max(0, root.selected - 1)); return accept; }
             if (e.text == Key.RightArrow) { root.select(min(root.cards.length - 1, root.selected + 1)); return accept; }
-            if (e.text == Key.Home) { root.select(0); return accept; }
-            if (e.text == Key.End) { root.select(root.cards.length - 1); return accept; }
+            if (e.text == Key.Home && root.query == "") { root.select(0); return accept; }
+            if (e.text == Key.End && root.query == "") { root.select(root.cards.length - 1); return accept; }
             if (e.text == Key.Return) { root.apply(root.selected); return accept; }
             reject
         }

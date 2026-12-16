@@ -388,6 +388,8 @@ export component Segmented inherits Rectangle {
 export component Tile inherits Rectangle {
     in property <string> glyph;
     in property <string> label;
+    // Waiting for a confirming second click: the badge goes red and shakes once.
+    in property <bool> warn: false;
     callback clicked();
 
     border-radius: 18px;
@@ -403,18 +405,19 @@ export component Tile inherits Rectangle {
             height: 34px;
             y: (parent.height - self.height) / 2;
             border-radius: ta.has-hover ? 11px : 17px;
-            background: ta.has-hover ? Theme.primary : Theme.secondary-container;
-            transform-rotation: ta.has-hover ? -8deg : 0deg;
+            background: root.warn ? Theme.error : (ta.has-hover ? Theme.primary : Theme.secondary-container);
+            transform-rotation: root.warn ? 8deg : (ta.has-hover ? -8deg : 0deg);
             animate border-radius, background { duration: 260ms; easing: cubic-bezier(0.34, 1.45, 0.64, 1); }
             animate transform-rotation { duration: 420ms; easing: cubic-bezier(0.34, 1.8, 0.64, 1); }
             Glyph {
                 text: root.glyph;
                 fade: Motion.hover;
-                color: ta.has-hover ? Theme.on-primary : Theme.primary;
+                color: root.warn ? Theme.surface : (ta.has-hover ? Theme.on-primary : Theme.primary);
             }
         }
         Text {
             text: root.label;
+            overflow: elide;
             vertical-alignment: center;
             font-size: 13px;
             font-weight: 600;

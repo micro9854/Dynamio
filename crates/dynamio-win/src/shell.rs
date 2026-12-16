@@ -49,7 +49,7 @@ mod tests {
     }
 }
 use windows::core::{w, HSTRING, PCWSTR};
-use windows::Win32::System::Shutdown::LockWorkStation;
+use windows::Win32::System::Shutdown::{ExitWindowsEx, LockWorkStation, EWX_LOGOFF, SHTDN_REASON_FLAG_PLANNED};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -76,6 +76,13 @@ pub fn launch(target: impl Into<String>, args: Option<String>) {
             log::warn!("failed to launch {target:?} (code {})", res.0 as isize);
         }
     });
+}
+
+/// Signs the user out of Windows. Apps are asked to close first, as with Start's "Sign out".
+pub fn sign_out() {
+    if let Err(e) = unsafe { ExitWindowsEx(EWX_LOGOFF, SHTDN_REASON_FLAG_PLANNED) } {
+        log::warn!("sign out failed: {e}");
+    }
 }
 
 pub fn lock_workstation() {

@@ -463,6 +463,7 @@ component SystemPage inherits Rectangle {
     in property <string> mem-label;
     in property <float> volume;
     in property <bool> muted;
+    in property <bool> sign-out-armed;
     callback set-volume(float);
     callback toggle-mute();
     callback action(string);
@@ -572,6 +573,12 @@ component SystemPage inherits Rectangle {
                 HorizontalLayout {
                     spacing: 10px;
                     Tile { glyph: "\u{E72E}"; label: "Lock"; clicked => { root.action("lock"); } }
+                    Tile {
+                        glyph: "\u{E748}";
+                        label: root.sign-out-armed ? "Click again to sign out" : "Sign out";
+                        warn: root.sign-out-armed;
+                        clicked => { root.action("signout"); }
+                    }
                     Tile { glyph: "\u{E713}"; label: "Windows Settings"; clicked => { root.action("settings"); } }
                     Tile { glyph: "\u{E790}"; label: "New palette"; clicked => { root.action("palette"); } }
                 }
@@ -855,6 +862,7 @@ export component DrawerWindow inherits Window {
     in property <string> mem-label;
     in property <float> volume: 0;
     in property <bool> muted: false;
+    in property <bool> sign-out-armed: false;
 
     in property <string> clock;
     in property <string> date;
@@ -1026,6 +1034,7 @@ export component DrawerWindow inherits Window {
                         mem-label: root.mem-label;
                         volume: root.volume;
                         muted: root.muted;
+                        sign-out-armed: root.sign-out-armed;
                         set-volume(v) => { root.set-volume(v); }
                         toggle-mute => { root.toggle-mute(); }
                         action(a) => { root.action(a); }

@@ -71,6 +71,8 @@ const BAR_METER_BANDS: [usize; 5] = [1, 4, 8, 13, 19];
 pub struct App {
     cfg: Config,
     cfg_path: PathBuf,
+    /// When Sign out was first chosen: a second choice within a few seconds confirms it.
+    sign_out_armed: Option<Instant>,
     bar: BarWindow,
     drawer: DrawerWindow,
     dock: DockWindow,
@@ -240,6 +242,7 @@ impl App {
             theme: ThemeTokens::fallback(true),
             cfg,
             cfg_path,
+            sign_out_armed: None,
             bar,
             drawer,
             services,
@@ -371,6 +374,13 @@ impl App {
             defer(move |a| {
                 let b = match id.as_str() {
                     "lock" => Builtin::Lock,
+                    "signout" => {
+                        if a.confirm_sign_out() {
+                            a.close_drawer();
+                            a.run_builtin(Builtin::SignOut);
+                        }
+                        return;
+                    }
                     "settings" => Builtin::Settings,
                     "palette" => Builtin::RefreshPalette,
                     "config" => Builtin::OpenConfig,
@@ -446,6 +456,7 @@ impl App {
             }
             ServiceEvent::WallpaperList(files) => self.wall_list(files),
             ServiceEvent::WallpaperThumb(t) => self.wall_thumb(*t),
+            ServiceEvent::WallpaperBroken(p) => self.wall_broken(&p),
             ServiceEvent::Stats(s) => self.apply_stats(s),
             ServiceEvent::Audio(a) => {
                 self.audio = a;
@@ -655,11 +666,19 @@ impl App {
     }
 
     fn wall_list(&mut self, files: Vec<PathBuf>) {
+        // Note the selection before the list changes: `wall_visible` indexes the old list.
+        let keep = self.wall_selected_path();
         self.wall_cache.retain(|p, _| files.contains(p));
         self.wall_files = files;
         self.walls.set_scanning(false);
         self.walls.set_total(self.wall_files.len() as i32);
-        self.wall_filter();
+        self.wall_filter_keeping(keep);
+    }
+
+    /// The file under the highlight, if any.
+    fn wall_selected_path(&self) -> Option<PathBuf> {
+        let sel = self.walls.get_selected().max(0) as usize;
+        self.wall_visible.get(sel).and_then(|&i| self.wall_files.get(i)).cloned()
     }
 
     fn wall_thumb(&mut self, t: WallThumb) {
@@ -670,14 +689,30 @@ impl App {
             info: format!("{} × {}", t.width, t.height),
         };
         let path = t.path;
+        let mood = entry.mood as i32;
         self.wall_cache.insert(path.clone(), entry);
-        // A newly known colour can change what the active filter shows.
-        if self.walls.get_mood() >= 0 {
-            self.wall_filter();
+        // Under a colour filter, a picture only shows up once its colour is known; rebuild the
+        // strip only when this one joins it, not for every thumbnail that arrives.
+        let filter = self.walls.get_mood();
+        if filter >= 0 {
+            if mood == filter {
+                self.wall_filter();
+            }
             return;
         }
         if let Some(row) = self.wall_visible.iter().position(|&i| self.wall_files[i] == path) {
             self.wall_model.set_row_data(row, self.wall_card(&path));
+        }
+    }
+
+    /// Drops a picture that can't be read, instead of leaving its card "loading…" for good.
+    fn wall_broken(&mut self, path: &std::path::Path) {
+        let before = self.wall_files.len();
+        let keep = self.wall_selected_path().filter(|p| !same_path(p, path));
+        self.wall_files.retain(|f| !same_path(f, path));
+        if self.wall_files.len() != before {
+            self.walls.set_total(self.wall_files.len() as i32);
+            self.wall_filter_keeping(keep);
         }
     }
 
@@ -699,7 +734,11 @@ impl App {
 
     /// Applies the colour + search filters, keeping the selection on the same file if possible.
     fn wall_filter(&mut self) {
-        let keep = self.wall_visible.get(self.walls.get_selected() as usize).map(|&i| self.wall_files[i].clone());
+        let keep = self.wall_selected_path();
+        self.wall_filter_keeping(keep);
+    }
+
+    fn wall_filter_keeping(&mut self, keep: Option<PathBuf>) {
         let mood = self.walls.get_mood();
         let query = self.walls.get_query().to_lowercase();
         self.wall_visible = (0..self.wall_files.len())
@@ -2071,12 +2110,40 @@ impl App {
         }
         let Some(entry) = self.visible.get(visible_index).and_then(|&i| self.entries.get(i)) else { return };
         let action = entry.action.clone();
-        log::info!("launch: {}", entry.name);
+        let name = entry.name.clone();
+        if matches!(action, Action::Builtin(Builtin::SignOut)) && !self.confirm_sign_out() {
+            return; // asked once: the dashboard stays open for the second press
+        }
+        log::info!("launch: {name}");
         self.close_drawer();
         match action {
             Action::Shell { target, args } => shell::launch(target, args),
             Action::Builtin(b) => self.run_builtin(b),
         }
+    }
+
+    /// Signing out closes every app, so it takes two presses: the first arms it (the tile
+    /// turns red and the dashboard says what will happen), a second within 4 s confirms.
+    fn confirm_sign_out(&mut self) -> bool {
+        const WINDOW: Duration = Duration::from_secs(4);
+        if self.sign_out_armed.is_some_and(|t| t.elapsed() < WINDOW) {
+            self.sign_out_armed = None;
+            self.drawer.set_sign_out_armed(false);
+            return true;
+        }
+        self.sign_out_armed = Some(Instant::now());
+        self.drawer.set_sign_out_armed(true);
+        self.drawer.set_status("Sign out? Open apps will close. Choose Sign out again to confirm.".into());
+        Timer::single_shot(WINDOW, || {
+            with_app(|a| {
+                if a.sign_out_armed.is_some_and(|t| t.elapsed() >= WINDOW) {
+                    a.sign_out_armed = None;
+                    a.drawer.set_sign_out_armed(false);
+                    a.drawer.set_status(SharedString::new());
+                }
+            })
+        });
+        false
     }
 
     fn run_builtin(&mut self, b: Builtin) {
@@ -2085,6 +2152,12 @@ impl App {
             Builtin::OpenConfig => shell::launch(self.cfg_path.to_string_lossy(), None),
             Builtin::RefreshPalette => self.services.refresh_palette(),
             Builtin::Lock => shell::lock_workstation(),
+            Builtin::SignOut => {
+                log::info!("signing out");
+                shell::sign_out();
+                // Hand the taskbar and screen space back while Windows closes everything.
+                self.quit();
+            }
             Builtin::Settings => shell::launch("ms-settings:", None),
             Builtin::Wallpapers => {
                 // Opened after the dashboard's close animation has started.

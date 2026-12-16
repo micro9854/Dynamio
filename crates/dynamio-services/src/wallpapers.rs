@@ -53,7 +53,10 @@ pub fn spawn(sink: Sink) -> Sender<Cmd> {
                         }
                         match render(&path, card) {
                             Ok(t) => sink(ServiceEvent::WallpaperThumb(Box::new(t))),
-                            Err(e) => log::debug!("wallpaper thumb {}: {e:#}", path.display()),
+                            Err(e) => {
+                                log::warn!("can't read wallpaper {}: {e:#}", path.display());
+                                sink(ServiceEvent::WallpaperBroken(path));
+                            }
                         }
                     }
                 });
@@ -180,7 +183,19 @@ pub fn scan(cfg: &WallpapersConfig) -> Vec<PathBuf> {
         });
     }
     files.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
-    files.truncate(cfg.max.max(1));
+    let max = cfg.max.max(1);
+    if files.len() > max {
+        // Never cut the wallpaper in use: it's what the picker opens on.
+        let keep = current.as_deref().and_then(|c| files.iter().position(|f| same(f, c))).filter(|&i| i >= max);
+        if let Some(i) = keep {
+            let cur = files.remove(i);
+            files.truncate(max - 1);
+            files.push(cur);
+            files.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
+        } else {
+            files.truncate(max);
+        }
+    }
     files
 }
 

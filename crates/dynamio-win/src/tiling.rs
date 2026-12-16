@@ -185,7 +185,16 @@ struct Anim {
     last: Rect,
     /// Invisible resize borders: window rect minus the visible frame (left, top, right, bottom).
     margins: (i32, i32, i32, i32),
+    /// The window rect last asked for, and how many frames we've waited for the app to get
+    /// there. A new position is only sent once the last one has landed, so a slow app never
+    /// builds up a backlog of moves (which played back late as stutter and rubber-banding).
+    sent: Option<Rect>,
+    waited: u8,
 }
+
+/// Frames to wait for a lagging app before sending the next position anyway (an app that
+/// refuses a size, say, would otherwise never "arrive").
+const MAX_WAIT_FRAMES: u8 = 3;
 
 struct Monitor {
     work: Rect,
@@ -448,10 +457,11 @@ fn scaled_about_centre(r: Rect, k: f32) -> Rect {
     Rect::new(r.cx() - w / 2, r.cy() - h / 2, w, h)
 }
 
-/// Hyprland's default window curve, cubic-bezier(0.05, 0.9, 0.1, 1.05): a fast start that
-/// settles with the slightest overshoot.
+/// cubic-bezier(0.22, 1, 0.36, 1.03): a quick start that glides in and settles with the
+/// slightest overshoot. Gentler than Hyprland's default (0.05, 0.9, 0.1, 1.05), which puts
+/// ~90 % of the move in the first frames and reads as a jump when an app drops one.
 pub(crate) fn ease(t: f32) -> f32 {
-    let (x1, y1, x2, y2) = (0.05f32, 0.9f32, 0.1f32, 1.05f32);
+    let (x1, y1, x2, y2) = (0.22f32, 1.0f32, 0.36f32, 1.03f32);
     let bez = |a: f32, b: f32, s: f32| 3.0 * a * s * (1.0 - s).powi(2) + 3.0 * b * s * s * (1.0 - s) + s.powi(3);
     let t = t.clamp(0.0, 1.0);
     // Solve x(s) = t by bisection (x is monotonic for these control points).
@@ -1004,7 +1014,16 @@ impl State {
         }
         self.anims.insert(
             h,
-            Anim { from, to, start: Instant::now(), dur: Duration::from_millis(ms as u64), last: from, margins: m },
+            Anim {
+                from,
+                to,
+                start: Instant::now(),
+                dur: Duration::from_millis(ms as u64),
+                last: from,
+                margins: m,
+                sent: None,
+                waited: 0,
+            },
         );
     }
 }
@@ -1017,8 +1036,18 @@ fn step(st: &mut State) {
         let p = now.duration_since(a.start).as_secs_f32() / a.dur.as_secs_f32();
         let r = if p >= 1.0 { a.to } else { lerp_rect(a.from, a.to, ease(p)) };
         if r != a.last || p >= 1.0 {
-            place(*h, r, a.margins);
-            a.last = r;
+            // Still busy with the last frame's move? Skip this one (the next is computed from
+            // the clock, so the motion stays on time) unless it's the final spot.
+            let landed = a.sent.is_none_or(|want| window_rect(*h).is_some_and(|now| near(now, want)));
+            if landed || a.waited >= MAX_WAIT_FRAMES || p >= 1.0 {
+                place(*h, r, a.margins);
+                let m = a.margins;
+                a.sent = Some(Rect::new(r.x - m.0, r.y - m.1, r.w + m.0 + m.2, r.h + m.1 + m.3));
+                a.waited = 0;
+                a.last = r;
+            } else {
+                a.waited += 1;
+            }
         }
         if p >= 1.0 {
             done.push(*h);

@@ -148,6 +148,8 @@ pub enum ServiceEvent {
     /// Wallpaper files found by a scan (sorted), before any thumbnails exist.
     WallpaperList(Vec<std::path::PathBuf>),
     WallpaperThumb(Box<WallThumb>),
+    /// A listed wallpaper that couldn't be read (corrupt, deleted, not really an image).
+    WallpaperBroken(std::path::PathBuf),
     /// A fullscreen app (game, video) owns the foreground on the primary monitor.
     Fullscreen(bool),
     ConfigReloaded(Box<Config>),
